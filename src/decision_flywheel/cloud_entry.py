@@ -1,8 +1,10 @@
 """Standard API Gateway v2 and SQS Lambda entry points; no work on import."""
 
 import asyncio
+import faulthandler
 import json
 import os
+import sys
 import time
 import traceback
 
@@ -152,11 +154,25 @@ def is_schedule(event):
     return isinstance(event, dict) and event.get("source") == "aws.events" and event.get("detail-type") == "Scheduled Event"
 
 
+# Seconds before the platform ends an invocation that every thread's stack (code locations only) goes to the log.
+STACK_DUMP_SECONDS = 5
+
+
 def worker_handler(event, context):
     if isinstance(event, dict) and event.get("operation") == "retraining-check":
         return retraining_check()
     remaining = getattr(context, "get_remaining_time_in_millis", None)
     seconds = (lambda: remaining() / 1000) if callable(remaining) else None
+    if seconds is not None:
+        # An invocation the platform is about to end says where it is stuck, even when its event loop is blocked.
+        faulthandler.dump_traceback_later(max(seconds() - STACK_DUMP_SECONDS, 1), exit=False, file=sys.__stderr__)
+    try:
+        return _worker(event, seconds, context)
+    finally:
+        faulthandler.cancel_dump_traceback_later()
+
+
+def _worker(event, seconds, context):
     if is_schedule(event):
         # The once-a-minute sweep: a fresh invocation, outside any SQS chain, starts each run's waiting head.
         return {"sweep": asyncio.run(runtime().worker().sweep(seconds))}

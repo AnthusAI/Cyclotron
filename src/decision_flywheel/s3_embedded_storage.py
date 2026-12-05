@@ -2,7 +2,8 @@
 
 Root source-cursor/derived-record transactions publish one CAS. A failed/unknown
 commit poisons that handle rather than continuing with potentially stale memory.
-All execution ownership is explicit, fenced, and has no time-based takeover.
+All execution ownership is explicit and fenced. A store given its owners' lifetime takes over a root whose
+owner is provably dead (engine_ownership.py); without one it never takes over.
 
 Layout (``cyclotron-s3-embedded/v2``). A commit costs the same however many decisions came before it:
 
@@ -27,6 +28,7 @@ A ``cyclotron-s3-embedded/v1`` journal (everything inside the head) is read as b
 layout by the first write, ``acquire``.
 """
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -34,7 +36,9 @@ from copy import deepcopy
 from hashlib import sha256
 from uuid import uuid4
 
+from . import engine_ownership
 from .concurrent_calls import call_concurrently
+from .decision_phases import phase
 from .journal import CanonicalJournal, Journal, commit_with_contract, uuid
 from .keyed_records import keyed_documents_for, resolve
 from .record_lake import RECORDS_KEY, Coverage, FileRecordLake, RecordConflict, S3RecordLake, coverage_in, with_coverage
@@ -141,10 +145,13 @@ class _Pending:
 
 
 class S3EmbeddedStorage:
-    def __init__(self, journal, *, cache_owned=False):
+    def __init__(self, journal, *, cache_owned=False, owner_lifetime=None, clock=time.time):
         if not isinstance(journal, Journal):
             raise ValueError("scoped journal required")
         self.journal = journal
+        # Seconds an owner can live (its worker's timeout); None never takes over a dead owner.
+        self.owner_lifetime, self.clock = owner_lifetime, clock
+        self.dead_owners = ()  # owners proven dead, as of this handle's acquire
         self.lakes = root_lakes(journal)
         self.keyed = keyed_documents_for(journal)
         self.authority = None
@@ -221,18 +228,29 @@ class S3EmbeddedStorage:
         record = self.journal.read()
         legacy = self._validate_any(record.value)
         held = record.value["owner"]
-        if self.authority is not None or (held is not None and not (resume and held == owner)):
+        now = self.clock()
+        taken = None
+        if self.authority is not None:
             raise RuntimeOwnershipError("embedded root already owned; no timeout takeover")
+        if held is not None and not (resume and held == owner):
+            taken = None if legacy else engine_ownership.takeover(record.value, lifetime=self.owner_lifetime, now=now)
+            if taken is None:
+                raise RuntimeOwnershipError("embedded root already owned; no timeout takeover")
         if legacy:
             pending = self._converted(record.value)
             pending.head["owner"] = owner
             pending.head["fence"] = record.value["fence"] + 1
+            dead = engine_ownership.acquired(pending.head["data"]["meta"], owner, now=now)
             self._cached = self._publish(record, pending, invalidate=None)
         else:
             value = deepcopy(record.value)
             value["owner"] = owner
             value["fence"] += 1
+            dead = engine_ownership.acquired(value["data"]["meta"], owner, now=now, taken=taken)
             self._cached = self.journal.commit(record, value)
+        self.dead_owners = dead
+        if taken is not None:
+            print(engine_ownership.audit_line("engine_owner_taken_over", taken))
         self.authority = (owner, self._cached.value["fence"])
 
     def release(self):
@@ -385,6 +403,7 @@ class S3EmbeddedStorage:
         """Records, then keyed entries, then one head commit. Nothing is visible before the head moves."""
         before = record.value
         appends = {lake: list(values) for lake, values in pending.appends.items() if values}
+        phase("root_commit", records=sum(len(values) for values in appends.values()), keys=len(pending.keys))
         if pending.keys:
             stamp = {"nonce": str(uuid4()), "keys": sorted(f"{kind}/{key}" for kind, key in pending.keys)}
             appends["commits"] = appends.get("commits", []) + [stamp]
@@ -817,10 +836,10 @@ class S3CyclotronStores:
 
     requires_durable_optimizer = True
 
-    def __init__(self, root_journal, *, journal_for):
+    def __init__(self, root_journal, *, journal_for, owner_lifetime=None):
         if not callable(journal_for):
             raise ValueError("fixed scoped journal factory required")
-        self.root_storage = S3EmbeddedStorage(root_journal, cache_owned=True)
+        self.root_storage = S3EmbeddedStorage(root_journal, cache_owned=True, owner_lifetime=owner_lifetime)
         self.journal_for = journal_for
         self.owner = str(uuid4())
         self.lease = self
@@ -852,7 +871,7 @@ class S3CyclotronStores:
         journal = self._journal("runtime", identifier)
         runtime = S3RuntimeStores(journal, cache_owned=True, events_lake=runtime_events_lake(journal))
         runtime.initialize()
-        runtime.acquire(self.owner)
+        runtime.acquire(self.owner, dead_owners=self.root_storage.dead_owners)
         return runtime
 
     def open_classifier_runtimes(self, identifiers):
@@ -906,6 +925,7 @@ class S3CyclotronStores:
 
     def flush(self):
         """Publish what the outputs and the root hold in memory, the outputs at once. Ownership is kept."""
+        phase("engine_flush", outputs=len(self.runtimes))
         call_concurrently([runtime.flush for runtime in self.runtimes.values()])
         self.root_storage.flush()
 

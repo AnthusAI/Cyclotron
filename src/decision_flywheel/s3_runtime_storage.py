@@ -39,6 +39,7 @@ from .active_labels import (
     record_feedback_event,
 )
 from .cycles import CYCLE_EVENT_KINDS, note_cycle_event, unfinished_cycles_from
+from .decision_phases import phase
 from .journal import CanonicalJournal, Journal, commit_with_contract, decode, encode, uuid
 from .keyed_records import keyed_documents_for, resolve
 from .learning_storage import ARTIFACTS, artifact_table
@@ -520,6 +521,7 @@ class S3RuntimeStores:
         return self._read_value()["data"]
 
     def _commit(self, head, value, staged):
+        phase("runtime_commit", runtime=self.journal.namespace[-12:])
         stored, blobs = self._store(value, head)
         self._publish({**blobs, **self._pending_blobs})
         keyed = (
@@ -628,17 +630,29 @@ class S3RuntimeStores:
     def change(self, fn, *, defer=False):
         return self._change(lambda value: fn(value["data"], value), defer=defer)
 
-    def acquire(self, owner, *, resume=False):
+    def acquire(self, owner, *, resume=False, dead_owners=()):
         """Take ownership. ``resume=True`` also re-takes a runtime this very ``owner`` id was left holding by a
-        run that stopped without releasing (the fence still moves, so the older run is fenced out). It never
-        takes over a different owner."""
+        run that stopped without releasing (the fence still moves, so the older run is fenced out). Otherwise it
+        takes over a different owner only when that owner is among ``dead_owners``: the owners its engine root
+        has proven dead (engine_ownership.py)."""
         uuid(owner)
         if self.authority is not None:
             raise RuntimeOwnershipError("handle already owns execution")
+        dead_owners = tuple(dead_owners)
+
+        def free(held):
+            return held is None or (resume and held == owner) or held in dead_owners
 
         def apply(value):
-            if value["owner"] is not None and not (resume and value["owner"] == owner):
+            if not free(value["owner"]):
                 raise RuntimeOwnershipError("runtime already owned; reconcile crashed owner explicitly")
+            if value["owner"] is not None and value["owner"] != owner:
+                print(
+                    json.dumps(
+                        {"event": "runtime_owner_taken_over", "priorOwner": value["owner"], "priorFence": value["fence"]},
+                        separators=(",", ":"),
+                    )
+                )
             value["owner"] = owner
             value["fence"] += 1
             return owner, value["fence"]
@@ -647,10 +661,7 @@ class S3RuntimeStores:
         # it, so a head that moved since fails that write and the next attempt reads the live one. It is used
         # only when it shows the runtime free to take, so a stale "owned" can never refuse a free runtime.
         seen = self._seen if not self.poisoned else None
-        if seen is not None and (
-            seen.record.value.get("schema") != SCHEMA
-            or not (seen.value["owner"] is None or (resume and seen.value["owner"] == owner))
-        ):
+        if seen is not None and (seen.record.value.get("schema") != SCHEMA or not free(seen.value["owner"])):
             seen = None
         if self.keyed_documents is not None and not self.poisoned and seen is None:
             record = self.journal.read()

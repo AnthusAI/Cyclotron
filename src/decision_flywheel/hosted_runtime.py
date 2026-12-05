@@ -48,6 +48,8 @@ class HostedConfig:
     accounts_api_url:str=''
     cli_broker_arn:str=''
     cli_broker_endpoint:str=''
+    # The worker function's timeout: no owner of an engine root lives longer. None never takes over a dead owner.
+    worker_timeout_seconds:int|None=None
 
     def __post_init__(self):
         OAuthConfig(self.issuer,self.client_id,self.authorization_origin,self.public_origin,allow_insecure_loopback=self.allow_insecure_loopback)
@@ -57,6 +59,7 @@ class HostedConfig:
         if not re.fullmatch(r'https://sqs\.'+re.escape(self.region)+r'\.amazonaws\.com/'+self.account+r'/[A-Za-z0-9_-]+',self.queue_url):raise ValueError('fixed account queue URL required')
         if not self.central_endpoint.startswith('https://'):raise ValueError('https central endpoint required')
         if type(self.allow_live) is not bool:raise ValueError('explicit live execution flag required')
+        if self.worker_timeout_seconds is not None and (type(self.worker_timeout_seconds) is not int or not 1<=self.worker_timeout_seconds<=900):raise ValueError('worker timeout must be whole seconds within the Lambda limit')
 
     @classmethod
     def from_environment(cls,environment):
@@ -73,6 +76,11 @@ class HostedConfig:
         # Optional: both empty leaves remote CLI sign-in off (no /cli/* routes).
         values['cli_broker_arn'] = environment.get('CYCLOTRON_CLI_BROKER_ARN', '')
         values['cli_broker_endpoint'] = environment.get('CYCLOTRON_CLI_BROKER_ENDPOINT', '')
+        # The worker's own function timeout (template.yaml keeps the two equal); only the worker opens engines.
+        timeout = environment.get('CYCLOTRON_WORKER_TIMEOUT_SECONDS')
+        if timeout is not None:
+            if not timeout.isdigit():raise ValueError('CYCLOTRON_WORKER_TIMEOUT_SECONDS must be whole seconds')
+            values['worker_timeout_seconds'] = int(timeout)
         return cls(**values)
 
 
@@ -183,7 +191,8 @@ class HostedRuntime:
         async def guarded():await asyncio.to_thread(check_owned)
         def storage(run_id):
             bundle=S3WorkspaceStores(self.journal(account_id,'workspace',run_id),
-                journal_for=lambda domain,name:self.journal(account_id,domain,name),execution_guard=check)
+                journal_for=lambda domain,name:self.journal(account_id,domain,name),execution_guard=check,
+                owner_lifetime=self.config.worker_timeout_seconds)
             owned['stores']=bundle
             return bundle
         def model(config):

@@ -106,7 +106,29 @@ Outputs:
       Fn::GetAtt:
       - MachineInvokerRole
       - Arn
+  StuckRunTopicArn:
+    Value:
+      Ref: StuckRunTopic
 Resources:
+  StuckRunTopic:
+    Type: AWS::SNS::Topic
+  StuckRunAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A run's head job has held its queue for more than 20 minutes, or the worker sweep stopped. See command_recovery in docs/s3-cloud-storage.md.
+      Namespace: Cyclotron/Lab
+      MetricName: StuckRunMinutes
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      DatapointsToAlarm: 2
+      Threshold: 20
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
+      AlarmActions:
+      - Ref: StuckRunTopic
+      OKActions:
+      - Ref: StuckRunTopic
   BooksBucket:
     Type: AWS::S3::Bucket
     DeletionPolicy: Retain
@@ -686,6 +708,7 @@ Resources:
       Timeout: 900
       Environment:
         Variables:
+          CYCLOTRON_WORKER_TIMEOUT_SECONDS: '900'
           CYCLOTRON_ISSUER:
             Ref: ConsoleIssuer
           CYCLOTRON_CLIENT_ID:

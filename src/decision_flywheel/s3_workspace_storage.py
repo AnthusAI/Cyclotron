@@ -1,7 +1,8 @@
 """Complete per-invocation S3 storage for the existing console WorkspaceSession.
 
-The caller owns an explicitly authorized, fenced command. No timeout takeover,
-local path, SQLite fallback or DynamoDB authority is introduced.
+The caller owns an explicitly authorized, fenced command. A root whose owner is provably dead is taken over
+(engine_ownership.py) only when the owners' lifetime is given. No local path, SQLite fallback or DynamoDB
+authority is introduced.
 """
 
 from hashlib import sha256
@@ -14,10 +15,10 @@ from .s3_runtime_storage import S3RuntimeStores, runtime_events_lake
 
 
 class S3WorkspaceStores:
-    def __init__(self, root_journal, *, journal_for, execution_guard=None):
+    def __init__(self, root_journal, *, journal_for, execution_guard=None, owner_lifetime=None):
         if not callable(journal_for):
             raise ValueError("fixed scoped journal factory required")
-        self.root = S3EmbeddedStorage(root_journal, cache_owned=True)
+        self.root = S3EmbeddedStorage(root_journal, cache_owned=True, owner_lifetime=owner_lifetime)
         self.journal_for = journal_for
         self.execution_guard = execution_guard
         self.owner = str(uuid4())
@@ -61,7 +62,7 @@ class S3WorkspaceStores:
             runtime = S3RuntimeStores(journal, cache_owned=True, events_lake=runtime_events_lake(journal))
             runtime.initialize()
             self.runtimes[identifier] = runtime
-            runtime.acquire(self.owner)
+            runtime.acquire(self.owner, dead_owners=self.root.dead_owners)
             if self.execution_guard is not None:
                 self.execution_guard()
         return self.runtimes[identifier]

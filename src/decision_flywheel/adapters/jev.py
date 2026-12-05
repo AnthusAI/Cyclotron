@@ -25,7 +25,9 @@ class JevConfiguration:
 
     model: str = "jev-latest"
     base_url: str | None = None
-    timeout_seconds: float = 30.0
+    timeout_seconds: float = 30.0  # the SDK's limit for each HTTP phase (connect, each read, ...), not the call
+    # The whole call, however its phases add up: a reply trickling in under the per-phase limit still ends here.
+    total_timeout_seconds: float = 120.0
     max_retries: int = 0
     rubric_label: str | None = None  # label whose criterion carries the rubric; default: first label
 
@@ -34,6 +36,8 @@ class JevConfiguration:
             raise ValueError("model must be a non-empty string")
         if isinstance(self.timeout_seconds, bool) or self.timeout_seconds <= 0:
             raise ValueError("timeout_seconds must be positive")
+        if isinstance(self.total_timeout_seconds, bool) or self.total_timeout_seconds < self.timeout_seconds:
+            raise ValueError("total_timeout_seconds must cover at least one phase")
         if self.rubric_label is not None and (not isinstance(self.rubric_label, str) or not self.rubric_label):
             raise ValueError("rubric_label must be a non-empty string")
         if self.max_retries != 0:
@@ -94,6 +98,15 @@ class JevAdapter:
         )
         return cls(client, configuration=configuration)
 
+    async def _system_one(self, **request: Any) -> Any:
+        """One provider call in a worker thread, ended at the configured total deadline (a TimeoutError).
+
+        The thread cannot be stopped; its late reply is discarded. The caller settles the call as failed.
+        """
+        return await asyncio.wait_for(
+            asyncio.to_thread(_system_one, self.client, **request), self.configuration.total_timeout_seconds
+        )
+
     def _rubric_label(self, labels: Sequence[str]) -> str:
         """Configured label, else the task's first label (no positive class is visible here)."""
         label = self.configuration.rubric_label
@@ -128,7 +141,7 @@ class JevAdapter:
         }
         question = {"type": "choice", "instructions": task.instructions, "criteria": {label: None for label in task.labels}}
         started = time.perf_counter()
-        response = await asyncio.to_thread(_system_one, self.client, state=state, questions={task.name: question})
+        response = await self._system_one(state=state, questions={task.name: question})
         answer = _mapping(_mapping(getattr(response, "answers", {})).get(task.name))
         result = DecisionResult(
             answer["choice"],
@@ -168,7 +181,7 @@ class JevAdapter:
             }
         )
         started = time.perf_counter()
-        response = await asyncio.to_thread(_system_one, self.client, state=state, questions=questions)
+        response = await self._system_one(state=state, questions=questions)
         raw = _mapping(getattr(response, "answers", {}))
         observe(
             {
@@ -237,7 +250,7 @@ class JevAdapter:
             }
         )
         started = time.perf_counter()
-        response = await asyncio.to_thread(_system_one, self.client, state=state, questions=questions)
+        response = await self._system_one(state=state, questions=questions)
         raw = _mapping(getattr(response, "answers", {}))
         model, usage = _string_or_none(getattr(response, "model", None)), _numeric_usage(getattr(response, "usage", None))
         observe(

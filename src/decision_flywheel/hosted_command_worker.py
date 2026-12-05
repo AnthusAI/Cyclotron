@@ -6,9 +6,11 @@ never steals a running claim or repeats a paid request after uncertain delivery.
 
 import asyncio
 import json
+import threading
 import time
 from uuid import uuid4
 
+from . import decision_phases
 from .command_refusal import CommandRefused
 from .decision_kinds import is_decision
 from .journal import uuid
@@ -18,6 +20,14 @@ from .storage_errors import CommandNotReady
 # How long before the platform ends this invocation a decision stops, and whether a new one starts. Closing the
 # shared request, releasing the engine and writing the receipt are a handful of conditional writes.
 WRAP_UP_SECONDS = 60
+
+# The backstop when the event loop is too blocked for that deadline to fire (synchronous storage work runs on it):
+# a thread of its own writes the decision's failed receipt this long before the platform ends the invocation.
+WATCHDOG_SECONDS = WRAP_UP_SECONDS / 2
+
+# How long before a decision's own deadline its provider call is stopped, so the shared request is settled
+# failed (a handful of conditional writes) and the decision ends with the provider's failure receipt.
+PROVIDER_SETTLE_SECONDS = 10
 
 OUT_OF_TIME = "the worker ran out of time before this decision finished; a provider call may have been made, so it needs operator reconciliation"
 
@@ -219,7 +229,12 @@ class HostedCommandWorker:
         The jobs drained here share one ``HeldEngine``: a publication engine opened by the first stays open
         for the next while nothing it was opened for has changed, and is released when this call ends.
         """
-        wait_while = None if remaining is None else (lambda: self._has_time(remaining))
+        # An engine owned by another worker is waited on only while this job could still make its provider call.
+        wait_while = (
+            None
+            if remaining is None
+            else (lambda: self._has_time(remaining) and remaining() > WRAP_UP_SECONDS + PROVIDER_SETTLE_SECONDS)
+        )
         engines = HeldEngine(wait_while=wait_while)
         try:
             started = self.clock()
@@ -325,6 +340,48 @@ class HostedCommandWorker:
 
         await owned_guard()  # After confirmed execution ownership, before opening operation state.
         effects = _Effects(view, check)
+        receipt, written = threading.Lock(), []
+
+        def finish(status, result, *, by="job"):
+            """Write this job's one receipt; False when the watchdog already wrote it."""
+            with receipt:
+                if written:
+                    return False
+                effects.finish_command(job["id"], status, result)
+                written.append(by)
+                decision_phases.phase("receipt", status=status)
+                return True
+
+        watchdog = None
+        if remaining is not None and is_decision(job["kind"]):
+
+            def out_of_time():
+                try:
+                    if finish("failed", {"refusal": {"code": "source_refused", "message": OUT_OF_TIME}}, by="watchdog"):
+                        print("decision_stopped_by_watchdog")  # no job content
+                        self._ring(job, actor, "failed")
+                except Exception as error:  # noqa: BLE001 - class only: no job content or credentials
+                    print(f"decision_watchdog_failed {type(error).__name__}")
+
+            watchdog = threading.Timer(max(remaining() - WATCHDOG_SECONDS, 0), out_of_time)
+            watchdog.daemon = True
+            watchdog.start()
+        try:
+            with decision_phases.job(job["id"]):
+                decision_phases.phase("claimed", fence=claim["claim_fence"])
+                return await self._run_claimed(job, actor, effects, owned_guard, check, finish, engines, remaining)
+        except Exception as error:
+            if written != ["watchdog"]:
+                raise
+            # The watchdog's receipt ended the job; what the job hit afterwards (its fence is gone) changes nothing.
+            print(f"decision_after_watchdog {type(error).__name__}")  # class only: no job content
+            return {"status": "failed", "jobId": job["id"], "code": "source_refused"}
+        finally:
+            if watchdog is not None:
+                watchdog.cancel()
+
+    async def _run_claimed(self, job, actor, effects, owned_guard, check, finish, engines, remaining):
+        """The claimed job's work and receipt; ``finish`` writes the receipt unless the watchdog already did."""
         if is_decision(job["kind"]):
             if self.publication_runtime_for_command is None:
                 raise ValueError("publication worker composition is unavailable")
@@ -344,6 +401,9 @@ class HostedCommandWorker:
                 # Only a decision stops: ending one is safe because its pending request refuses any repeat.
                 limit = remaining() - WRAP_UP_SECONDS if remaining is not None and is_decision(job["kind"]) else None
                 deadline = asyncio.timeout(limit)
+                if limit is not None:
+                    # A provider call ends before this deadline, so its request is settled failed, not left claimed.
+                    runtime.deadline = asyncio.get_running_loop().time() + limit - PROVIDER_SETTLE_SECONDS
                 async with deadline:
                     result = await runtime.execute(
                         session, job["kind"], job["payload"], shown, run["config"], request_id=job["request_id"]
@@ -352,22 +412,15 @@ class HostedCommandWorker:
                 if not deadline.expired():
                     raise
                 print(f"decision_stopped_for_time remainingMs={int(remaining() * 1000)}")  # no job content
-                await asyncio.to_thread(
-                    effects.finish_command,
-                    job["id"],
-                    "failed",
-                    {"refusal": {"code": "source_refused", "message": OUT_OF_TIME}},
-                )
-                self._ring(job, actor, "failed")
+                if await asyncio.to_thread(finish, "failed", {"refusal": {"code": "source_refused", "message": OUT_OF_TIME}}):
+                    self._ring(job, actor, "failed")
                 return {"status": "failed", "jobId": job["id"], "code": "source_refused"}
             except CommandRefused as refusal:
                 # Refused before any provider dispatch: record a terminal, non-secret receipt (a checked write).
-                await asyncio.to_thread(
-                    effects.finish_command,
-                    job["id"],
-                    "failed",
-                    {"refusal": {"code": refusal.code, "message": refusal.public_message}},
-                )
+                if not await asyncio.to_thread(
+                    finish, "failed", {"refusal": {"code": refusal.code, "message": refusal.public_message}}
+                ):
+                    return {"status": "failed", "jobId": job["id"], "code": "source_refused"}
                 self._ring(job, actor, "failed")
                 return {"status": "failed", "jobId": job["id"], "code": refusal.code}
             if not getattr(session, "verified_at_end", False):
@@ -378,6 +431,7 @@ class HostedCommandWorker:
         # API updates are owned by WorkspaceSession, exactly as in the native runner.
         if result.updates:
             raise ValueError("console runtime returned unsupported external item updates")
-        await asyncio.to_thread(effects.finish_command, job["id"], "completed", dict(result.result))
+        if not await asyncio.to_thread(finish, "completed", dict(result.result)):
+            return {"status": "failed", "jobId": job["id"], "code": "source_refused"}  # The watchdog's receipt stands.
         self._ring(job, actor, "completed")
         return {"status": "completed", "jobId": job["id"]}

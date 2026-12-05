@@ -61,6 +61,7 @@ from .cyclotron_status import (
     status_from_flywheel,
     worst_output,
 )
+from .decision_phases import phase
 from .deferred_learning import DeferredLearning
 from .embedded_records import (
     ClassifierDecision,
@@ -1371,6 +1372,7 @@ class Cyclotron:
         with its durable cursor, so the derived log is never ahead of or behind
         the classifier store after a crash.
         """
+        phase("derive_sync", outputs=len(self.wheels))
         for cid, wheel in self.wheels.items():
             cursor_row = self.root_storage.meta(f"cursor:{cid}")
             cursor = int(cursor_row[0]) if cursor_row else 0
@@ -1404,6 +1406,7 @@ class Cyclotron:
                 self._seen[cid] = page["cursor"]
                 cursor = next_cursor
                 appended.extend(page_events)
+                phase("derive_page", events=len(page["events"]), cursor=page["cursor"])
             for event in appended:
                 self.observer(event)
 

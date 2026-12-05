@@ -11,6 +11,56 @@
           "Fn::Sub": "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:cyclotron/providers/openai-optimizer-??????"
         }
       }
+    },
+    {
+      "op": "add",
+      "path": "/Resources/WorkerFunction/Properties/Environment/Variables/CYCLOTRON_WORKER_TIMEOUT_SECONDS",
+      "value": "900"
+    },
+    {
+      "op": "add",
+      "path": "/Resources/StuckRunTopic",
+      "value": {
+        "Type": "AWS::SNS::Topic"
+      }
+    },
+    {
+      "op": "add",
+      "path": "/Resources/StuckRunAlarm",
+      "value": {
+        "Type": "AWS::CloudWatch::Alarm",
+        "Properties": {
+          "AlarmDescription": "A run's head job has held its queue for more than 20 minutes, or the worker sweep stopped. See command_recovery in docs/s3-cloud-storage.md.",
+          "Namespace": "Cyclotron/Lab",
+          "MetricName": "StuckRunMinutes",
+          "Statistic": "Maximum",
+          "Period": 60,
+          "EvaluationPeriods": 2,
+          "DatapointsToAlarm": 2,
+          "Threshold": 20,
+          "ComparisonOperator": "GreaterThanThreshold",
+          "TreatMissingData": "breaching",
+          "AlarmActions": [
+            {
+              "Ref": "StuckRunTopic"
+            }
+          ],
+          "OKActions": [
+            {
+              "Ref": "StuckRunTopic"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "add",
+      "path": "/Outputs/StuckRunTopicArn",
+      "value": {
+        "Value": {
+          "Ref": "StuckRunTopic"
+        }
+      }
     }
   ]
 }
