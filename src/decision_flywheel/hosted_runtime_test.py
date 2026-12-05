@@ -123,3 +123,13 @@ def test_the_hosted_config_has_no_journal_byte_record_or_commit_budget_and_ignor
     assert not {'max_bytes','max_records','max_commits'} & {field.name for field in fields(HostedConfig)}
     for leftover in ('4MiB','1','99999999999'):
         HostedConfig.from_environment(complete_environment()|{'CYCLOTRON_MAX_BYTES':leftover})
+
+
+def test_the_worker_learns_its_own_timeout_and_without_it_never_takes_over_an_engine_owner():
+    from .hosted_runtime import HostedConfig
+    assert HostedConfig.from_environment(complete_environment()).worker_timeout_seconds is None
+    told = HostedConfig.from_environment({**complete_environment(), 'CYCLOTRON_WORKER_TIMEOUT_SECONDS': '900'})
+    assert told.worker_timeout_seconds == 900
+    for bad in ('15m', '0', '901'):
+        with pytest.raises(ValueError):
+            HostedConfig.from_environment({**complete_environment(), 'CYCLOTRON_WORKER_TIMEOUT_SECONDS': bad})

@@ -297,3 +297,25 @@ def test_a_request_jev_rejects_as_invalid_becomes_a_terminal_refusal_without_the
 def test_a_transient_jev_failure_is_not_turned_into_a_refusal():
     with pytest.raises(RuntimeError, match="story text"):
         asyncio.run(JevAdapter(RejectingJevClient(503)).decide(TASK, TARGET, []))
+
+
+class TricklingJevClient:
+    """Answers every HTTP phase in time but the whole call far too slowly."""
+
+    def system_one(self, **request):
+        import time
+
+        time.sleep(0.5)
+        return SimpleNamespace(answers={}, model="jev", usage=None)
+
+
+def test_a_jev_call_ends_at_its_total_deadline_however_its_phases_add_up():
+    adapter = JevAdapter(TricklingJevClient(), configuration=JevConfiguration(timeout_seconds=0.05, total_timeout_seconds=0.1))
+    with pytest.raises(TimeoutError):
+        asyncio.run(adapter.decide(TASK, TARGET, []))
+
+
+def test_the_total_deadline_must_cover_at_least_one_phase():
+    with pytest.raises(ValueError, match="total_timeout_seconds"):
+        JevConfiguration(timeout_seconds=30, total_timeout_seconds=10)
+    assert JevConfiguration().total_timeout_seconds >= JevConfiguration().timeout_seconds

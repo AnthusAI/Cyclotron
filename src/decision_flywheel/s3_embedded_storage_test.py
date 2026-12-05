@@ -600,3 +600,84 @@ def test_a_guarded_call_still_refuses_a_runtime_whose_fence_an_operator_moved():
     operator.commit(record, value)
     with pytest.raises(RuntimeOwnershipError):
         composition.execution_boundary()
+
+
+def _dead_composition(client, *, lifetime, now):
+    """A composition opened at ``now`` by an invocation that then died holding the root and an output runtime."""
+    from .s3_embedded_storage import S3CyclotronStores
+
+    dead = S3CyclotronStores(
+        journal(client, name="root"),
+        journal_for=lambda domain, name: journal(client, name=domain + "-" + name),
+        owner_lifetime=lifetime,
+    )
+    dead.root_storage.clock = lambda: now
+    dead.acquire()
+    dead.runtime_for_classifier("alpha")
+    return dead  # never released: the platform ended it
+
+
+def _next_composition(client, *, lifetime, now):
+    from .s3_embedded_storage import S3CyclotronStores
+
+    composition = S3CyclotronStores(
+        journal(client, name="root"),
+        journal_for=lambda domain, name: journal(client, name=domain + "-" + name),
+        owner_lifetime=lifetime,
+    )
+    composition.root_storage.clock = lambda: now
+    return composition
+
+
+def test_a_root_whose_owner_outlived_any_invocation_is_taken_over_with_a_fenced_audited_commit(capsys):
+    import json
+
+    from .engine_ownership import CLOCK_MARGIN_SECONDS, OWNERSHIP
+    from .s3_journal_test import ConditionalS3
+
+    client = ConditionalS3()
+    dead = _dead_composition(client, lifetime=900, now=1_000.0)
+    fence = dead.root_storage.journal.read().value["fence"]
+    later = _next_composition(client, lifetime=900, now=1_000.0 + 900 + CLOCK_MARGIN_SECONDS + 1)
+    later.acquire()
+    later.runtime_for_classifier("alpha")  # the output runtime the dead owner held is taken over too
+    value = later.root_storage.journal.read().value
+    record = json.loads(value["data"]["meta"][OWNERSHIP])
+    assert value["owner"] == later.owner and value["fence"] == fence + 1
+    assert record["takeover"]["priorOwner"] == dead.owner and record["takeover"]["priorFence"] == fence
+    assert record["takeover"]["ageSeconds"] == 961 and record["deadOwners"] == [dead.owner]
+    out = capsys.readouterr().out
+    assert '"event":"engine_owner_taken_over"' in out and '"event":"runtime_owner_taken_over"' in out
+    from .storage_errors import StorageConflict
+
+    with pytest.raises(StorageConflict):
+        dead.root_storage.put_meta("late", "write")  # the dead invocation's fence is gone
+
+
+def test_a_root_owner_that_may_still_be_alive_is_never_taken_over():
+    from .engine_ownership import CLOCK_MARGIN_SECONDS
+    from .s3_journal_test import ConditionalS3
+    from .s3_runtime_storage import RuntimeOwnershipError
+
+    client = ConditionalS3()
+    _dead_composition(client, lifetime=900, now=1_000.0)
+    with pytest.raises(RuntimeOwnershipError):
+        _next_composition(client, lifetime=900, now=1_000.0 + 900 + CLOCK_MARGIN_SECONDS).acquire()
+    with pytest.raises(RuntimeOwnershipError):
+        _next_composition(client, lifetime=None, now=10_000_000.0).acquire()  # no lifetime: never take over
+
+
+def test_a_root_owned_before_ownership_was_recorded_waits_for_an_operator():
+    from .s3_embedded_storage import S3EmbeddedStorage
+    from .s3_journal_test import ConditionalS3
+    from .s3_runtime_storage import RuntimeOwnershipError
+
+    client = ConditionalS3()
+    root = S3EmbeddedStorage(journal(client, name="root"), cache_owned=True)
+    root.initialize()
+    root.acquire(str(uuid4()))
+    value = root.journal.read()
+    stripped = {**value.value, "data": {**value.value["data"], "meta": {}}}
+    root.journal.commit(value, stripped)  # the record as roots written before it look
+    with pytest.raises(RuntimeOwnershipError):
+        _next_composition(client, lifetime=900, now=10_000_000.0).acquire()

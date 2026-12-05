@@ -11,7 +11,13 @@ check = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(check)
 
 
-REVIEWED_PENDING_PATHS = ["/Resources/RetrainingTaskRole/Properties/Policies/0/PolicyDocument/Statement/-"]
+REVIEWED_PENDING_PATHS = [
+    "/Resources/RetrainingTaskRole/Properties/Policies/0/PolicyDocument/Statement/-",
+    "/Resources/WorkerFunction/Properties/Environment/Variables/CYCLOTRON_WORKER_TIMEOUT_SECONDS",
+    "/Resources/StuckRunTopic",
+    "/Resources/StuckRunAlarm",
+    "/Outputs/StuckRunTopicArn",
+]
 VERIFIER_ARN = {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cyclotron-lab-verifier"}
 
 
@@ -213,6 +219,22 @@ def test_the_worker_runs_for_lambdas_own_maximum_and_the_queue_hides_a_delivery_
     resources = check.load_template()["Resources"]
     assert resources["WorkerFunction"]["Properties"]["Timeout"] == 900
     assert resources["CommandQueue"]["Properties"]["VisibilityTimeout"] >= 900
+
+
+def test_the_worker_is_told_its_own_timeout_so_it_knows_when_an_engine_owner_is_dead():
+    worker = check.load_template()["Resources"]["WorkerFunction"]["Properties"]
+    assert worker["Environment"]["Variables"]["CYCLOTRON_WORKER_TIMEOUT_SECONDS"] == str(worker["Timeout"])
+
+
+def test_a_stuck_run_alarms_on_its_own_topic_with_no_address_in_the_template():
+    template = check.load_template()
+    alarm = template["Resources"]["StuckRunAlarm"]["Properties"]
+    assert (alarm["Namespace"], alarm["MetricName"]) == ("Cyclotron/Lab", "StuckRunMinutes")
+    assert alarm["Threshold"] == 20 and alarm["EvaluationPeriods"] == 2 and alarm["TreatMissingData"] == "breaching"
+    assert alarm["AlarmActions"] == [{"Ref": "StuckRunTopic"}]
+    assert "Subscription" not in template["Resources"]["StuckRunTopic"].get("Properties", {})
+    assert template["Outputs"]["StuckRunTopicArn"] == {"Value": {"Ref": "StuckRunTopic"}}
+    assert "@" not in json.dumps(template["Resources"]["StuckRunAlarm"])
 
 
 def test_the_bff_may_read_but_never_write_the_output_runtimes():
