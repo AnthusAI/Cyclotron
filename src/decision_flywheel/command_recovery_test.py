@@ -206,3 +206,106 @@ def test_command_recovery_opens_a_catalog_larger_than_the_old_four_mib_journal_b
     reopened = open_store(client, "synthetic-bucket", "111111111111", "account-a")
     assert reopened.journal.read().reference.length > 5 * 1024 * 1024
     assert reopened.command_recovery(job["id"])["status"] == "running"
+
+
+SYNTHETIC_ACCOUNT = "1" * 12  # the synthetic S3 client's bucket owner
+
+
+def stranded_engine(client, cyclotron_id):
+    """An engine root a dead worker left owned, acquired before roots recorded when they were acquired."""
+    from .command_recovery import engine_root
+    from .s3_embedded_storage import S3EmbeddedStorage
+
+    root = S3EmbeddedStorage(engine_root(client, "synthetic-bucket", "111111111111", "account-a", cyclotron_id))
+    root.initialize()
+    owner = str(uuid4())
+    root.acquire(owner)
+    record = root.journal.read()
+    root.journal.commit(record, {**record.value, "data": {**record.value["data"], "meta": {}}})
+    return root, owner, root.journal.read().value["fence"]
+
+
+class Written:
+    """Answers the root head's last write time, as S3's HeadObject does."""
+
+    def __init__(self, client, at):
+        self.client, self.at = client, at
+
+    def __getattr__(self, name):
+        return getattr(self.client, name)
+
+    def head_object(self, **request):
+        assert request["ExpectedBucketOwner"] == "111111111111"
+        return {"LastModified": self.at}
+
+
+class Lambda:
+    def get_function_configuration(self, FunctionName):
+        assert FunctionName == "cyclotron-console-worker"
+        return {"Timeout": 900}
+
+
+def release(client, run, owner, fence, *extra, at, now):
+    from argparse import Namespace
+
+    from .command_recovery import release_engine
+
+    args = Namespace(
+        books_bucket="synthetic-bucket",
+        cyclotron_account="account-a",
+        run=run["id"],
+        owner=owner,
+        fence=fence,
+        reason=REASON,
+        worker_function="cyclotron-console-worker",
+        apply="--apply" in extra,
+    )
+    identity = {"Account": SYNTHETIC_ACCOUNT, "Arn": "arn:aws:iam::1:user/op"}
+    store = open_store(client, "synthetic-bucket", "111111111111", "account-a")
+    return release_engine(args, identity, Written(client, at), store, Lambda(), now=now)
+
+
+def test_release_engine_frees_a_dead_owners_root_only_when_applied_and_records_who_why_and_how_old(capsys):
+    from datetime import datetime, timedelta, timezone
+
+    from .engine_ownership import OWNERSHIP
+
+    client = ConditionalS3()
+    s = open_store(client, "synthetic-bucket", "111111111111", "account-a")
+    s.initialize()
+    run = s.create_run("Live", "live", {"cyclotron_id": "cyc-1"})
+    root, owner, fence = stranded_engine(client, "cyc-1")
+    written = datetime(2026, 12, 5, 11, 29, 53, tzinfo=timezone.utc)
+    now = written + timedelta(hours=2)
+    assert release(client, run, owner, fence, at=written, now=now) == 0
+    assert "DRY RUN" in capsys.readouterr().out and root.journal.read().value["owner"] == owner
+    assert release(client, run, owner, fence, "--apply", at=written, now=now) == 0
+    assert "APPLIED" in capsys.readouterr().out
+    value = root.journal.read().value
+    record = json.loads(value["data"]["meta"][OWNERSHIP])
+    assert value["owner"] is None and value["fence"] == fence + 1
+    assert record["deadOwners"] == [owner]
+    assert record["takeover"] == {
+        "priorOwner": owner,
+        "priorFence": fence,
+        "ageSeconds": 7200,
+        "lifetimeSeconds": 900,
+        "reason": REASON,
+        "operator": "arn:aws:iam::1:user/op",
+        "at": now.isoformat(),
+    }
+
+
+def test_release_engine_refuses_an_owner_that_may_be_alive_or_is_not_the_one_named(capsys):
+    from datetime import datetime, timedelta, timezone
+
+    client = ConditionalS3()
+    s = open_store(client, "synthetic-bucket", "111111111111", "account-a")
+    s.initialize()
+    run = s.create_run("Live", "live", {"cyclotron_id": "cyc-1"})
+    root, owner, fence = stranded_engine(client, "cyc-1")
+    written = datetime(2026, 12, 5, 11, 29, 53, tzinfo=timezone.utc)
+    assert release(client, run, owner, fence, "--apply", at=written, now=written + timedelta(seconds=959)) == 1
+    assert release(client, run, str(uuid4()), fence, "--apply", at=written, now=written + timedelta(hours=2)) == 1
+    assert release(client, run, owner, fence + 1, "--apply", at=written, now=written + timedelta(hours=2)) == 1
+    assert root.journal.read().value["owner"] == owner

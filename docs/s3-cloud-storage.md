@@ -27,7 +27,8 @@ must explicitly settle it first. Unclaimed reservations can be abandoned safely.
 `S3RuntimeStores` supplies core state/events, answers/history/rounds, learning
 artifacts, feature/control stores, hypothesis/diagnosis, forward evaluation and
 pending-artifact repositories. An explicit S3 owner/fence is stored with the
-runtime records and checked on every read/mutation. No timeout takeover exists.
+runtime records and checked on every read/mutation. A runtime is taken over only from an owner its engine
+root has proven dead (see "Engines left owned by a dead worker" below); there is no other timeout takeover.
 The runtime retains raw text and evidence order; pending artifacts use monotonic
 operation ordinals. Uncertain writes poison the handle, preventing downstream
 exception cleanup from mutating potentially stale state. A confirmed release and
@@ -563,6 +564,44 @@ python -m decision_flywheel.command_recovery reconcile --profile P --expect-aws-
   status.
 
 It never claims a job, never resets a fence and never runs a provider call.
+
+### A decision always ends with a receipt
+
+A decision job always ends with a receipt before the worker's limit, so a run's queue cannot wedge:
+
+* At `WRAP_UP_SECONDS` (60 s) before the limit the decision is cancelled on the event loop and fails with a
+  receipt. Its provider call is stopped `PROVIDER_SETTLE_SECONDS` earlier, so the shared request is settled
+  `failed` (an operator retry) rather than left claimed.
+* A provider call also ends at its own total deadline (`JevConfiguration.total_timeout_seconds`), however its
+  per-phase HTTP timeouts add up.
+* If synchronous work blocks the event loop so that the cancellation cannot run, a watchdog thread writes the
+  same failed receipt at `WATCHDOG_SECONDS` (30 s) before the limit. Exactly one receipt is written: whichever
+  path writes first wins and the other is skipped.
+* Five seconds before the limit the worker dumps every thread's stack (code locations only) to its log, and
+  each step of a decision logs a `decision_phase` line (job id, step name, milliseconds since the claim), so
+  a stall names its step.
+
+### Engines left owned by a dead worker
+
+A worker invocation cannot outlive its function's timeout (`CYCLOTRON_WORKER_TIMEOUT_SECONDS`, kept equal to
+the function's `Timeout`). Each engine root records who owns it and since when. A root whose owner acquired it
+longer ago than that timeout plus `CLOCK_MARGIN_SECONDS` belongs to a dead invocation, and the next worker takes
+it over in one fenced commit: the fence moves, and the root's ownership record keeps the prior owner, its
+fence, its age and the reason. The owners proven dead travel with the root, so the output runtimes they left
+held are taken over too. An owner that may still be alive is waited on only while the job could still end in
+time; then the job fails with a receipt ("send the item again", no provider call made).
+
+A root acquired before roots recorded their acquisition cannot prove its owner's age. The operator frees it:
+
+```
+python -m decision_flywheel.command_recovery release-engine --profile P --expect-aws-account ACCT \
+    --books-bucket BUCKET --cyclotron-account UUID --run RUN --owner OWNER --fence N --reason "why" [--apply]
+```
+
+It is a dry run unless `--apply` is given. It reads the worker function's timeout and the root head's last
+write, and refuses unless that write is older than the timeout plus the margin and the named owner and fence
+match. On `--apply` the fence moves and the release (operator, reason, prior owner, age) is recorded in the
+root's ownership record.
 
 These seams are not yet a hosted worker composition. The actual S3 SDK tests show
 that a guard denied after lock waiting touches no engine S3 state or provider.

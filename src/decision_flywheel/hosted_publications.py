@@ -13,6 +13,7 @@ from types import SimpleNamespace
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from . import decision_phases
 from .application_runtime import RuntimeCommand
 from .batch_storage import BatchInProgress
 from .command_refusal import CommandRefused
@@ -44,6 +45,10 @@ from .storage_payloads import PayloadRef
 STORAGE_FAILED = "storage failed while recording this decision, so none was returned; send the item again"
 ADOPTION_FAILED = "the iteration could not be adopted, so the live versions did not change"
 PROVIDER_FAILED = "the decision model call failed, so no decision was returned; it needs an operator retry"
+ENGINE_BUSY = (
+    "another worker still owns this decision engine and did not let go before this decision ran out of time; "
+    "no provider call was made, so send the item again"
+)
 
 
 @dataclass(frozen=True)
@@ -330,6 +335,8 @@ class PublicationCommandRuntime:
     # The worker's HeldEngine for this invocation, when it has one: a standing target's decision engine then
     # stays open for the invocation's next job with the same key. None opens and releases one per job.
     engines = None
+    # The event-loop time by which a provider call must end (set by the worker for each decision); None: no limit.
+    deadline = None
 
     def __init__(self, host, view, guard, check, actor):
         self.host, self.view, self.guard, self.check, self.actor = host, view, guard, check, actor
@@ -477,6 +484,7 @@ class PublicationCommandRuntime:
         if target.standing and not priming and not adopting:
             try:
                 item_id, values = validate_item(item, [spec.input_field for spec in specs])
+                decision_phases.phase("register_item")
                 registration = await asyncio.to_thread(self.view.register_standing_item, session.run_id, item_id, values)
             except ValueError as exc:
                 # Includes priming/evaluation overlap. Nothing was registered and no request was reserved.
@@ -578,6 +586,7 @@ class PublicationCommandRuntime:
             # Every snapshot is read under one guarded execution. An engine kept for the next job then publishes
             # what it holds in memory before the receipt, keeping ownership; one opened for this job alone
             # publishes it with its release, in one commit per output.
+            decision_phases.phase("status_snapshot")
             async with engine.execution(execution_guard=fresh):
                 if shared:
                     snapshots = {name: await lab.command(actor, name, "status", {}) for name in publications}
@@ -596,7 +605,11 @@ class PublicationCommandRuntime:
                 definition,
                 bound,
                 optimizer,
-                storage=S3CyclotronStores(journal("workspace", name), journal_for=journal),
+                storage=S3CyclotronStores(
+                    journal("workspace", name),
+                    journal_for=journal,
+                    owner_lifetime=getattr(self.host.config, "worker_timeout_seconds", None),
+                ),
                 seed_rubrics=rubrics,
                 max_requests=None,
             )
@@ -607,12 +620,18 @@ class PublicationCommandRuntime:
         # An adoption shares the invocation's holder: taking it under its own key releases a decision engine still held.
         holder = self.engines if self.engines is not None and target.standing and not priming else HeldEngine()
         try:
-            held = await holder.take(key, open_engine, busy=(RuntimeOwnershipError,))
-            held.model.model, held.model.guard = model, fresh
+            decision_phases.phase("engine_open")
+            try:
+                held = await holder.take(key, open_engine, busy=(RuntimeOwnershipError,))
+            except RuntimeOwnershipError:
+                # Taken before anything is reserved: a live owner kept it past this job's deadline.
+                raise CommandRefused("source_refused", ENGINE_BUSY) from None
+            decision_phases.phase("engine_opened")
+            held.model.model, held.model.guard, held.model.deadline = model, fresh, self.deadline
             try:
                 result, snapshots = await work(held.engine, holder is self.engines)
             finally:
-                held.model.guard = no_job_guard
+                held.model.guard, held.model.deadline = no_job_guard, None
         except BaseException:
             holder.discard()  # A job that fails never leaves the next one a half-used engine.
             raise
@@ -621,6 +640,7 @@ class PublicationCommandRuntime:
         await fresh()
         if registration is not None:
             # Last, so a worker lost before this leaves a job an operator can still reconcile.
+            decision_phases.phase("record_decided")
             await asyncio.to_thread(self.record_decided, session.run_id, config, registration, result, shared)
         if shared:
             return RuntimeCommand({"response": result, "statusSnapshots": snapshots})
@@ -634,15 +654,21 @@ class DecisionModel(AuthorizedModel):
     request is settled failed on the way out, so repeating this exact decision makes no second provider call.
     """
 
+    deadline = None  # event-loop time by which the call must end; reaching it fails the call like any other error
+
     async def classify_many(self, *args, **kwargs):
         await self.guard()
+        decision_phases.phase("provider_call")
         try:
-            return await self.model.classify_many(*args, **kwargs)
+            async with asyncio.timeout_at(self.deadline):
+                result = await self.model.classify_many(*args, **kwargs)
         except CommandRefused:
             raise
         except Exception as error:
             print(f"decision_provider_failed {type(error).__name__}")  # class only: no job content or credentials
             raise CommandRefused("provider_failed", PROVIDER_FAILED) from None
+        decision_phases.phase("provider_returned")
+        return result
 
 
 REFUSAL_STATUS = {

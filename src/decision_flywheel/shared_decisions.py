@@ -11,6 +11,7 @@ from .batch_storage import BatchInProgress, SQLiteBatchStorage
 from .batched_classification import batch_request, output_shares
 from .classifier_config import ClassifiedAnswers
 from .decision_cache import CacheOptions
+from .decision_phases import phase
 from .models import DecisionResult
 from .storage_errors import ReservationUncertain, StorageUncertain
 
@@ -121,6 +122,7 @@ class SharedDecisions:
             raise ReservationUncertain("the reservation for this shared decision could not be written") from error
         generation = row.generation
         cached = row.status == "complete"
+        phase("reserved", cached=cached)
         if cached:
             payload = json.loads(row.payload)
         else:
@@ -151,6 +153,7 @@ class SharedDecisions:
             # An uncertain publication must not be converted into a failed,
             # automatically retryable provider attempt.
             self.storage.settle(fingerprint, owner, "complete", json.dumps(payload, allow_nan=False))
+            phase("settled")
         self.observer(
             {
                 "kind": "shared-decision-batch",

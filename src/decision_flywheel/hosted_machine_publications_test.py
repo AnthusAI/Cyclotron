@@ -555,14 +555,15 @@ def test_a_decision_still_running_near_the_platform_limit_ends_with_a_receipt_an
             )
             assert first.status_code == 202
             outcome = await worker.worker().process(sent.pop(0), lambda: WRAP_UP_SECONDS + 0.05)
-            assert outcome["status"] == "failed"
+            # The provider call is stopped before the decision's own deadline, so its request is settled failed.
+            assert outcome == {"status": "failed", "jobId": first.json()["jobId"], "code": "provider_failed"}
             assert state["dispatched"] == 1
             assert not any(j["status"] == "running" for j in store.jobs(run_id))
             state["hang"] = False
             # The same item again must not pay twice: its request may have reached the provider.
             job, receipt = await decide(http, worker, sent, new_item("hn-1"), "req-second-0002")
             assert receipt.status_code == 409 and receipt.json()["code"] == "source_refused"
-            assert "operator reconciliation" in receipt.json()["message"]
+            assert "operator retry" in receipt.json()["message"]
             assert state["dispatched"] == 1
             # The run is free and the engine owners are released: another item is decided normally.
             _, receipt = await decide(http, worker, sent, new_item("hn-2"))
@@ -570,6 +571,44 @@ def test_a_decision_still_running_near_the_platform_limit_ends_with_a_receipt_an
             assert state["dispatched"] == 2
 
     asyncio.run(go())
+
+
+def test_a_decision_that_blocks_the_event_loop_still_ends_with_a_receipt_before_the_platform_limit(identity, monkeypatch, capsys):
+    import time
+
+    from . import hosted_command_worker
+    from .hosted_command_worker import WRAP_UP_SECONDS
+
+    (bff, worker, model, store, config, account, *_, sent, targets, app), wrapped = fixture(identity, monkeypatch)
+    run_id = targets[0].run_id
+    # The cooperative deadline cannot fire while the loop is blocked; the watchdog fires first here.
+    monkeypatch.setattr(hosted_command_worker, "WATCHDOG_SECONDS", WRAP_UP_SECONDS + 0.2)
+    seen = {}
+
+    async def blocking(*args, **kwargs):
+        time.sleep(1.0)  # synchronous: nothing else on the event loop runs meanwhile
+        seen["while_blocked"] = [j["status"] for j in store.jobs(run_id) if j["id"] == seen["job"]]
+        raise AssertionError("never answers")
+
+    model.classify_many = blocking
+
+    async def go():
+        async with client(wrapped, config, account) as http:
+            first = await http.post(
+                "/machine/publications/alpha/operations",
+                json=body("decide", {"bindingRevision": "binding-one", "item": new_item("hn-1")}, "req-first-0001"),
+            )
+            seen["job"] = first.json()["jobId"]
+            started = time.monotonic()
+            outcome = await worker.worker().process(sent.pop(0), lambda: WRAP_UP_SECONDS + 0.4 - (time.monotonic() - started))
+            assert outcome["status"] == "failed"
+            receipt = await http.get(f"/machine/publications/alpha/commands/{seen['job']}")
+            assert receipt.status_code == 409 and "operator reconciliation" in receipt.json()["message"]
+
+    asyncio.run(go())
+    assert seen["while_blocked"] == ["failed"]  # written by the watchdog while the loop was still blocked
+    assert "decision_stopped_by_watchdog" in capsys.readouterr().out
+    assert not any(j["status"] == "running" for j in store.jobs(run_id))
 
 
 def test_a_job_is_not_claimed_when_no_time_is_left_to_wrap_it_up(identity, monkeypatch):
