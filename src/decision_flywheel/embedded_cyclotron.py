@@ -114,6 +114,7 @@ __all__ = [
     "Cyclotron",
     "CyclotronDefinition",
     "Decision",
+    "DerivePagingError",
     "ExecutionGuard",
     "FileLease",
     "Review",
@@ -126,6 +127,10 @@ _NO_LABEL = object()  # review() was called without a single label
 
 
 ITERATION_EXAMPLES = "iteration_examples"
+
+
+class DerivePagingError(RuntimeError):
+    """The event log answered a derive page that does not move strictly forward."""
 
 
 class Cyclotron:
@@ -1365,6 +1370,21 @@ class Cyclotron:
             self.versions[cid] = VersionTracker.from_json(saved["tracker"])
             self._seen[cid] = saved["seen"]
 
+    def _require_forward(self, cid: str, page: Mapping[str, Any]) -> None:
+        """Refuse a page that does not move strictly past the position derived so far.
+
+        Event ids ascend within a page and the page's cursor is its last id, so every accepted page moves the
+        position forward and the loop ends at the end of the log. Anything else would be read again and again.
+        """
+        ids = [event["event_id"] for event in page["events"]]
+        after = self._seen[cid]
+        if ids[0] > after and page["cursor"] == ids[-1] and all(low < high for low, high in zip(ids, ids[1:])):
+            return
+        phase("derive_page_refused", after=after, first=ids[0], last=ids[-1], cursor=page["cursor"])
+        raise DerivePagingError(
+            f"event log page for {cid} does not advance past event {after}: ids {ids[0]}..{ids[-1]}, cursor {page['cursor']}"
+        )
+
     def _sync(self) -> None:
         """Derive reviews, versions and subscribe events from classifier events.
 
@@ -1381,6 +1401,7 @@ class Cyclotron:
                 page = wheel.trace_events(after_event_id=self._seen[cid], limit=1000)
                 if not page["events"]:
                     break
+                self._require_forward(cid, page)
                 previous_tracker = deepcopy(self.versions[cid])
                 page_events = []
                 next_cursor = max(cursor, page["cursor"])
