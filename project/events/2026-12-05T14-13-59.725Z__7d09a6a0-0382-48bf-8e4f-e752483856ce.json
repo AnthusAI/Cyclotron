@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "event_id": "7d09a6a0-0382-48bf-8e4f-e752483856ce",
+  "issue_id": "decision-flywheel-858ab167-a560-4e4c-83b2-68dae24abe77",
+  "event_type": "issue_created",
+  "occurred_at": "2026-12-05T14:13:59.725Z",
+  "actor_id": "home",
+  "payload": {
+    "title": "semantic-release did not tag main after #204",
+    "description": "After PR #204 merged develop into main (0e778c9, release commit 0.36.1 at 0a11074), no tag was pushed for the release. Check the release.yml semantic-release step (permissions: contents read, tag push, configuration in pyproject) and why the tag is missing; fix so every release on main is tagged.",
+    "issue_type": "bug",
+    "status": "open",
+    "priority": 2,
+    "assignee": null,
+    "parent": null,
+    "labels": [],
+    "agent": {
+      "platform": "claude_code",
+      "model": "claude-opus-5-5"
+    }
+  }
+}
