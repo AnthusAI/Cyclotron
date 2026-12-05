@@ -10,9 +10,17 @@
   "parent": null,
   "labels": [],
   "dependencies": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "d472e1f2-876d-4d10-81ef-21536d7fb04c",
+      "author": "home",
+      "text": "PR https://github.com/AnthusAI/Cyclotron/pull/206: reconcile wake now reports why nothing woke. The store never returned no head with a pending job and nothing running in fuzzing; likely another worker had already started the head.",
+      "created_at": "2026-12-05T16:07:53.924262Z",
+      "comment_type": "default"
+    }
+  ],
   "created_at": "2026-12-05T14:13:59.639811Z",
-  "updated_at": "2026-12-05T14:13:59.639843Z",
+  "updated_at": "2026-12-05T16:07:53.924470Z",
   "closed_at": null,
   "agent": {
     "platform": "claude_code",
@@ -20,5 +28,8 @@
   },
   "right_now_summary": null,
   "right_now_updated_at": null,
-  "custom": {}
+  "custom": {
+    "project_label": "decision-flywheel",
+    "source": "shared"
+  }
 }

@@ -155,6 +155,20 @@ def wake_head(sqs, url, store, account, job_id):
     return head["id"]
 
 
+def wake_next(sqs, url, store, account, job_id):
+    """``wake_head``, reported as the line an operator reads: what was woken, or exactly why nothing was."""
+    woken = wake_head(sqs, url, store, account, job_id)
+    if woken is not None:
+        return f"woke the next queued job: {woken}"
+    queue = store.command_recovery(job_id)["runQueue"]
+    running = [row for row in queue if row["status"] == "running"]
+    if running:
+        return f"nothing to wake: job {running[0]['jobId']} of this run is already running"
+    if queue:
+        raise ValueError("the run has queued jobs but no running one, yet none is at the head; inspect the catalog")
+    return "nothing to wake: no job is queued behind it"
+
+
 def run(args, *, session):
     sts = session.client("sts")
     identity = sts.get_caller_identity()
@@ -189,8 +203,7 @@ def run(args, *, session):
         + json.dumps(audit["reconciliation"], indent=1)
     )
     if args.queue_url and args.apply:
-        woken = wake_head(session.client("sqs"), args.queue_url, store, args.cyclotron_account, args.job)
-        print("woke the next queued job: " + (woken or "none waiting"))
+        print(wake_next(session.client("sqs"), args.queue_url, store, args.cyclotron_account, args.job))
     if args.dlq_url:
         count = purge_matching(session.client("sqs"), args.dlq_url, args.job, apply=args.apply)
         print(f"dead-letter messages for this job: {count} " + ("deleted" if args.apply else "would be deleted"))
