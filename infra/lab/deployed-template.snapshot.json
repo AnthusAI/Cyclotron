@@ -105,6 +105,11 @@
         ]
       }
     },
+    "StuckRunTopicArn": {
+      "Value": {
+        "Ref": "StuckRunTopic"
+      }
+    },
     "WorkerRoleArn": {
       "Value": {
         "Fn::GetAtt": [
@@ -307,7 +312,7 @@
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-682849160744-us-east-1",
-          "S3Key": "cyclotron-console/backend/23f3d0e6d2a108225e95a1f85c79a3a5e208847d035295dd7eef67be94608dfb"
+          "S3Key": "cyclotron-console/backend/2f99ef425c37243efea1feeeca9f4c6d474d828598f72fcb70100837b85f809a"
         },
         "Environment": {
           "Variables": {
@@ -1224,7 +1229,7 @@
               },
               {
                 "Name": "CYCLOTRON_PACKAGE_KEY",
-                "Value": "cyclotron-console/backend/23f3d0e6d2a108225e95a1f85c79a3a5e208847d035295dd7eef67be94608dfb"
+                "Value": "cyclotron-console/backend/2f99ef425c37243efea1feeeca9f4c6d474d828598f72fcb70100837b85f809a"
               },
               {
                 "Name": "CYCLOTRON_RETRAIN_ROLE_ARN",
@@ -1343,6 +1348,13 @@
                   "Resource": {
                     "Fn::Sub": "arn:${AWS::Partition}:s3:::${BooksBucket}"
                   }
+                },
+                {
+                  "Action": "secretsmanager:GetSecretValue",
+                  "Effect": "Allow",
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:cyclotron/providers/openai-optimizer-??????"
+                  }
                 }
               ],
               "Version": "2012-10-17"
@@ -1387,6 +1399,34 @@
       "Type": "AWS::KMS::Key",
       "UpdateReplacePolicy": "Retain"
     },
+    "StuckRunAlarm": {
+      "Properties": {
+        "AlarmActions": [
+          {
+            "Ref": "StuckRunTopic"
+          }
+        ],
+        "AlarmDescription": "A run's head job has held its queue for more than 20 minutes, or the worker sweep stopped. See command_recovery in docs/s3-cloud-storage.md.",
+        "ComparisonOperator": "GreaterThanThreshold",
+        "DatapointsToAlarm": 2,
+        "EvaluationPeriods": 2,
+        "MetricName": "StuckRunMinutes",
+        "Namespace": "Cyclotron/Lab",
+        "OKActions": [
+          {
+            "Ref": "StuckRunTopic"
+          }
+        ],
+        "Period": 60,
+        "Statistic": "Maximum",
+        "Threshold": 20,
+        "TreatMissingData": "breaching"
+      },
+      "Type": "AWS::CloudWatch::Alarm"
+    },
+    "StuckRunTopic": {
+      "Type": "AWS::SNS::Topic"
+    },
     "WorkerFunction": {
       "DependsOn": "WorkerLogGroup",
       "Properties": {
@@ -1395,7 +1435,7 @@
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-682849160744-us-east-1",
-          "S3Key": "cyclotron-console/backend/23f3d0e6d2a108225e95a1f85c79a3a5e208847d035295dd7eef67be94608dfb"
+          "S3Key": "cyclotron-console/backend/2f99ef425c37243efea1feeeca9f4c6d474d828598f72fcb70100837b85f809a"
         },
         "Environment": {
           "Variables": {
@@ -1476,7 +1516,8 @@
                   "Ref": "AWS::NoValue"
                 }
               ]
-            }
+            },
+            "CYCLOTRON_WORKER_TIMEOUT_SECONDS": "900"
           }
         },
         "FunctionName": "cyclotron-console-worker",

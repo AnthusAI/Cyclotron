@@ -1,0 +1,24 @@
+{
+  "id": "decision-flywheel-34d6233c-eacf-484e-bad2-5ce554e663fd",
+  "title": "command_recovery diagnose reads every unfinished job in the run",
+  "description": "diagnose reads every unfinished job in the run: O(N), about 10 minutes over the standing run's ~14k queued jobs, and any network blip kills it. It should read only the named job and the run's queue head (an index read, no scan). Spec the read count.",
+  "type": "bug",
+  "status": "open",
+  "priority": 1,
+  "assignee": null,
+  "creator": null,
+  "parent": null,
+  "labels": [],
+  "dependencies": [],
+  "comments": [],
+  "created_at": "2026-12-05T14:13:59.582930Z",
+  "updated_at": "2026-12-05T14:13:59.582970Z",
+  "closed_at": null,
+  "agent": {
+    "platform": "claude_code",
+    "model": "claude-opus-5-5"
+  },
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {}
+}

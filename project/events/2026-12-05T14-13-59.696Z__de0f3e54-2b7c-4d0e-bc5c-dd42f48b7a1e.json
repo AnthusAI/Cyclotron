@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "event_id": "de0f3e54-2b7c-4d0e-bc5c-dd42f48b7a1e",
+  "issue_id": "decision-flywheel-02939aeb-f3c2-4ac5-94c7-9c34913c83bd",
+  "event_type": "issue_created",
+  "occurred_at": "2026-12-05T14:13:59.696Z",
+  "actor_id": "home",
+  "payload": {
+    "title": "Subscribe someone to StuckRunTopic",
+    "description": "StuckRunAlarm is live (StuckRunMinutes above 20 for 2 minutes, or missing) and publishes to StuckRunTopic, which has no subscription by design: no address is committed to the repo. Ryan to decide who is subscribed (email, chat or pager) and add the subscription outside the stack. Note: the alarm is currently in ALARM because the Distinctive run bec52c70 job 87f6afd1 is still wedged.",
+    "issue_type": "task",
+    "status": "open",
+    "priority": 2,
+    "assignee": null,
+    "parent": null,
+    "labels": [],
+    "agent": {
+      "platform": "claude_code",
+      "model": "claude-opus-5-5"
+    }
+  }
+}
