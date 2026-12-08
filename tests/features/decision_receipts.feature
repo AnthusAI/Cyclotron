@@ -34,3 +34,20 @@ Feature: A decision always ends, so a standing run's queue never wedges
     When a decision is processed with little time left
     Then the decision ends with the provider's failed receipt before its deadline
     And the same item sent again is refused without a second provider call
+
+  Scenario: An error after the worker claims a decision still ends it with a failed receipt and the queue moves on
+    Given a standing run where the worker hits an error right after claiming a decision
+    When that decision is processed
+    Then the decision ends with one failed receipt that names the kind of error and nothing from the item
+    And the next item sent is decided and the decision completes
+
+  Scenario: A claim whose worker ended without a receipt is ended as failed by the sweep and the queue drains
+    Given a standing run whose first decision was claimed by a worker that died long ago, with another item waiting
+    When the sweep runs
+    Then the dead claim ends as failed, recording the prior owner, its age and that the sweep ended it
+    And the item that was waiting is decided and the decision completes
+
+  Scenario: A claim younger than the worker can live is left alone by the sweep
+    Given a standing run whose first decision was claimed by a worker a moment ago, with another item waiting
+    When the sweep runs
+    Then the claim is still running and the item behind it is still waiting

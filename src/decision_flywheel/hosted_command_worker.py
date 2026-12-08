@@ -1,7 +1,10 @@
 """Ephemeral queue delivery into existing, explicitly S3-composed console runtime.
 
 Messages identify canonical work; they contain no human authority. A worker
-never steals a running claim or repeats a paid request after uncertain delivery.
+never takes over a claim that may still be live, and never repeats a paid request after uncertain delivery.
+A claim whose invocation cannot still be running (older than the worker's timeout plus a clock margin, the
+platform's hard limit) is ended as failed by the sweep, in one fenced and audited commit, so it cannot hold
+its run's queue; ending it never repeats a paid call.
 """
 
 import asyncio
@@ -10,7 +13,7 @@ import threading
 import time
 from uuid import uuid4
 
-from . import decision_phases
+from . import decision_phases, engine_ownership
 from .command_refusal import CommandRefused
 from .decision_kinds import is_decision
 from .journal import uuid
@@ -28,6 +31,9 @@ WATCHDOG_SECONDS = WRAP_UP_SECONDS / 2
 # How long before a decision's own deadline its provider call is stopped, so the shared request is settled
 # failed (a handful of conditional writes) and the decision ends with the provider's failure receipt.
 PROVIDER_SETTLE_SECONDS = 10
+
+AFTER_CLAIM_ERROR = "the worker hit an error after claiming this decision ({kind}); no receipt came from the decision itself"
+ORPHANED = "the worker invocation that claimed this job ended without writing a receipt"
 
 OUT_OF_TIME = "the worker ran out of time before this decision finished; a provider call may have been made, so it needs operator reconciliation"
 
@@ -192,7 +198,10 @@ class HostedCommandWorker:
         data_command=None,
         decision_events=None,
         clock=time.monotonic,
+        worker_timeout_seconds=None,
     ):
+        # The worker function's timeout: no invocation outlives it. None never ends another worker's claim.
+        self.worker_timeout_seconds = worker_timeout_seconds
         self.decision_events = decision_events
         self.clock = clock
         self.longest_job_seconds = 0.0
@@ -261,7 +270,9 @@ class HostedCommandWorker:
         A run whose head fails here is reported by class only and does not stop the other runs.
         """
         store = await asyncio.to_thread(self.store_for_account, account_id)
-        print(stuck_run_metric(await asyncio.to_thread(store.stuck_heads)))
+        stuck = await asyncio.to_thread(store.stuck_heads)
+        print(stuck_run_metric(stuck))
+        await self._end_orphans(store, stuck)
         outcomes = []
         for head in await asyncio.to_thread(store.ready_heads):
             if not self._has_time(remaining):
@@ -273,6 +284,33 @@ class HostedCommandWorker:
                 print(f"queue_sweep_failed {type(error).__name__}")  # class only: no job content or credentials
                 outcomes.append("error")
         return outcomes
+
+    async def _end_orphans(self, store, stuck):
+        """End each running claim whose invocation cannot still be alive, so its run's queue moves on.
+
+        The claim is older than the worker's timeout plus the clock margin of ``engine_ownership``: the platform
+        has already ended that invocation. Ending it as failed repeats no paid call. One that fails to end is
+        reported by class only and does not stop the others.
+        """
+        if self.worker_timeout_seconds is None:
+            return
+        for row in stuck:
+            try:
+                audit = await asyncio.to_thread(
+                    store.end_dead_claim,
+                    row["id"],
+                    owner=row["owner"],
+                    fence=row["fence"],
+                    lifetime=self.worker_timeout_seconds,
+                    message=ORPHANED,
+                )
+                if audit is None:
+                    continue
+                print(engine_ownership.audit_line("job_claim_ended", audit))
+                job, actor = await asyncio.to_thread(store.command_envelope, row["id"])
+                self._ring(job, actor, "failed")
+            except Exception as error:  # noqa: BLE001 - class only: no job content or credentials
+                print(f"orphan_claim_end_failed {type(error).__name__}")
 
     async def process(self, message, *, engines=None, remaining=None):
         """Run one delivered job. ``engines`` (from ``deliver``) lets a publication job reuse an open engine.
@@ -371,10 +409,25 @@ class HostedCommandWorker:
                 decision_phases.phase("claimed", fence=claim["claim_fence"])
                 return await self._run_claimed(job, actor, effects, owned_guard, check, finish, engines, remaining)
         except Exception as error:
-            if written != ["watchdog"]:
-                raise
-            # The watchdog's receipt ended the job; what the job hit afterwards (its fence is gone) changes nothing.
-            print(f"decision_after_watchdog {type(error).__name__}")  # class only: no job content
+            if written:
+                if written != ["watchdog"]:
+                    raise  # The job wrote its own receipt; there is nothing to add.
+                # The watchdog's receipt ended the job; what the job hit afterwards (its fence is gone) changes nothing.
+                print(f"decision_after_watchdog {type(error).__name__}")  # class only: no job content
+                return {"status": "failed", "jobId": job["id"], "code": "source_refused"}
+            # Any other error after the claim still ends the job with one failed receipt, so it never stays
+            # running and holds its run's queue. The message names the error's class only.
+            refusal = {"code": "source_refused", "message": AFTER_CLAIM_ERROR.format(kind=type(error).__name__)}
+            try:
+                wrote = await asyncio.to_thread(finish, "failed", {"refusal": refusal})
+            except Exception as finish_error:  # noqa: BLE001 - class only: no job content or credentials
+                print(f"decision_receipt_failed {type(finish_error).__name__}")
+                raise error from None  # The sweep ends a claim that outlives its invocation.
+            if wrote:
+                print(f"decision_failed_after_claim {type(error).__name__}")  # class only: no job content
+                self._ring(job, actor, "failed")
+            else:
+                print(f"decision_after_watchdog {type(error).__name__}")
             return {"status": "failed", "jobId": job["id"], "code": "source_refused"}
         finally:
             if watchdog is not None:

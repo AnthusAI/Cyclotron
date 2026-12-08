@@ -304,3 +304,89 @@ def not_paid_twice(lab):
     counting = len(lab.dispatched)
     outcome = run(lab, lambda: _decide(lab, "hn-1", ending_in(LIFETIME), "req-hn-1-again"))
     assert outcome["status"] == "failed" and len(lab.dispatched) == counting
+
+
+# An error after the claim ------------------------------------------------------------------------------------------
+
+
+@given("a standing run where the worker hits an error right after claiming a decision")
+def error_after_claim(lab):
+    counting_model(lab)
+    real = hosted_command_worker.HostedCommandWorker._run_claimed
+    state = {"fail": True}
+
+    async def broken(self, *args, **kwargs):
+        if state["fail"]:
+            state["fail"] = False
+            raise RuntimeError("secret item text")
+        return await real(self, *args, **kwargs)
+
+    lab.monkeypatch.setattr(hosted_command_worker.HostedCommandWorker, "_run_claimed", broken)
+    lab.message = run(lab, lambda: accept(lab, "hn-1"))
+
+
+@when("that decision is processed", target_fixture="processed")
+def process_it(lab, capsys):
+    lab.outcomes.append(run(lab, lambda: lab.worker.worker().process(lab.message, ending_in(LIFETIME))))
+    lab.log = capsys.readouterr().out
+
+
+@then("the decision ends with one failed receipt that names the kind of error and nothing from the item")
+def failed_receipt_names_class(lab):
+    assert lab.outcomes[-1] == {"status": "failed", "jobId": lab.jobs[0], "code": "source_refused"}
+    assert status(lab, lab.jobs[0]) == "failed"
+    result = lab.store.job_position(lab.jobs[0])["job"]["result"]
+    assert "RuntimeError" in result["refusal"]["message"] and "secret item text" not in json.dumps(result)
+    assert "decision_failed_after_claim RuntimeError" in lab.log and "secret item text" not in lab.log
+
+
+# The sweep ends a claim that outlived its worker ---------------------------------------------------------------
+
+
+def claim_and_wait(lab, seconds_old):
+    from datetime import datetime, timedelta, timezone
+    from uuid import uuid4
+
+    run(lab, lambda: accept(lab, "hn-1"))
+    run(lab, lambda: accept(lab, "hn-2"))
+    lab.claim = lab.store.claim_command(owner=str(uuid4()), job_id=lab.jobs[0])
+    at = (datetime.now(timezone.utc) - timedelta(seconds=seconds_old)).isoformat()
+    lab.store._mutate(lambda value: value["claims"][lab.jobs[0]].__setitem__("at", at))
+    counting_model(lab)
+
+
+@given("a standing run whose first decision was claimed by a worker that died long ago, with another item waiting")
+def dead_claim(lab):
+    claim_and_wait(lab, LIFETIME + CLOCK_MARGIN_SECONDS + 600)
+
+
+@given("a standing run whose first decision was claimed by a worker a moment ago, with another item waiting")
+def live_claim(lab):
+    claim_and_wait(lab, 5)
+
+
+@when("the sweep runs")
+def sweep(lab, capsys):
+    lab.monkeypatch.setattr(hosted_command_worker, "WATCHDOG_SECONDS", WRAP_UP_SECONDS / 2)
+    run(lab, lambda: lab.worker.worker().sweep(ending_in(LIFETIME)))
+    lab.log = capsys.readouterr().out
+
+
+@then("the dead claim ends as failed, recording the prior owner, its age and that the sweep ended it")
+def dead_claim_ended(lab):
+    assert status(lab, lab.jobs[0]) == "failed"
+    audit = lab.store.job_position(lab.jobs[0])["job"]["result"]["claimEnded"]
+    assert (audit["priorOwner"], audit["priorFence"]) == (lab.claim["claim_owner"], lab.claim["claim_fence"])
+    assert audit["ageSeconds"] > LIFETIME + CLOCK_MARGIN_SECONDS and audit["endedBy"] == "sweep"
+    assert '"event":"job_claim_ended"' in lab.log
+
+
+@then("the item that was waiting is decided and the decision completes")
+def waiting_decided(lab):
+    assert status(lab, lab.jobs[1]) == "completed" and len(lab.dispatched) == 1
+
+
+@then("the claim is still running and the item behind it is still waiting")
+def left_alone(lab):
+    assert (status(lab, lab.jobs[0]), status(lab, lab.jobs[1])) == ("running", "pending")
+    assert lab.dispatched == []

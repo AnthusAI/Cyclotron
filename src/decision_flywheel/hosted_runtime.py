@@ -240,7 +240,7 @@ class HostedRuntime:
                 publication_runtime_for_command=publication if self.publication_targets is not None else None,
                 command_policy=lambda actor,kind:self._publication_command_policy(actor.account_id,actor.run_id,kind),
                 data_command=self._data_command if self.publication_targets is not None else None,
-                decision_events=self.decision_events)
+                decision_events=self.decision_events,worker_timeout_seconds=self.config.worker_timeout_seconds)
         class Worker:
             async def process(inner,message,remaining=None):
                 return await command_worker(message['accountId']).deliver(message,remaining)

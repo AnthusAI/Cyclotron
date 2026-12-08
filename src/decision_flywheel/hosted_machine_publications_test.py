@@ -713,7 +713,7 @@ def test_a_reservation_that_cannot_be_written_ends_with_a_receipt_frees_the_run_
     asyncio.run(go())
 
 
-def test_a_failed_write_after_the_model_was_called_still_leaves_the_job_for_an_operator(identity, monkeypatch):
+def test_a_failed_write_after_the_model_was_called_ends_the_job_failed_so_the_queue_moves_on(identity, monkeypatch):
     (bff, worker, model, store, config, account, *_, sent, targets, app), wrapped = fixture(identity, monkeypatch)
     state = {"dispatched": 0}
     real_call = model.classify_many
@@ -735,10 +735,9 @@ def test_a_failed_write_after_the_model_was_called_still_leaves_the_job_for_an_o
                 json=body("decide", {"bindingRevision": "binding-one", "item": new_item("hn-1")}, "req-paid"),
             )
             assert response.status_code == 202
-            with pytest.raises(RecordUncertain):
-                await worker.worker().process(sent.pop(0))
-            assert state["dispatched"] == 1
-            assert any(j["status"] == "running" for j in store.jobs(targets[0].run_id))
+            outcome = await worker.worker().process(sent.pop(0))
+            assert outcome["status"] == "failed" and state["dispatched"] == 1
+            assert [j["status"] for j in store.jobs(targets[0].run_id)] == ["failed"]
 
     asyncio.run(go())
 
