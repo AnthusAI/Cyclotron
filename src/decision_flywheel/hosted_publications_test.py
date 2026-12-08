@@ -462,8 +462,12 @@ def test_changed_original_authority_or_binding_cannot_dispatch(identity, monkeyp
                 state["denied"] = True
             else:
                 targets[0] = replace(targets[0], bindings=tuple(PublicationBinding(p, (p,), "changed") for p in PUBS))
-            with pytest.raises(Exception):
-                await worker.worker().process(sent[0])
+            try:
+                outcome = await worker.worker().process(sent[0])
+            except Exception:
+                pass  # refused before the claim
+            else:
+                assert outcome["status"] == "failed"  # an error after the claim ends with a failed receipt
             assert not model.calls
 
     asyncio.run(run())
@@ -655,8 +659,12 @@ def test_native_priming_refuses_stale_authority_scope_or_catalog_before_applying
                     return commit(journal, expected, value)
 
                 monkeypatch.setattr(_GuardedJournal, "commit", revoke_before_priming_write)
-            with pytest.raises((ValueError, AccountAccessDenied, RuntimeError)):
-                await worker.worker().process(message)
+            try:
+                outcome = await worker.worker().process(message)
+            except (ValueError, AccountAccessDenied, RuntimeError):
+                pass  # refused or failed before the claim, or the receipt itself was refused
+            else:
+                assert outcome["status"] == "failed"  # an error after the claim ends with a failed receipt
             assert not model.calls
             assert store.command_envelope(message["jobId"])[0]["status"] != "completed"
 

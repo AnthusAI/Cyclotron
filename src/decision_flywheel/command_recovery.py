@@ -13,6 +13,18 @@
 each call the provider again. It makes no provider call itself; a decision is only paid for when its item is sent
 again. A failed call may still have been billed by the provider, so this is an operator's choice, never automatic.
 
+  python -m decision_flywheel.command_recovery cancel-queued --profile P --expect-aws-account 123456789012 \\
+      --books-bucket B --cyclotron-account UUID --run UUID --reason "why" [--end-dead-head] \\
+      [--worker-function NAME] [--apply]
+
+`cancel-queued` ends every job waiting in a run's queue (status `pending`) as `interrupted`, oldest first, in
+catalog commits of 200 jobs, each job's result being the audit record (operator, reason, time, `cancel-queued`).
+It never ends a running job. A queue cannot move past a running job, so a run with one is refused, unless
+`--end-dead-head` is given and that job's claim is older than the worker function's timeout plus the clock
+margin (the sweep's rule): it is then ended as `failed` in the first commit, so nothing is left running and the
+sweep starts nothing. A dry run (the default) prints the count and writes nothing. Re-running after an
+interruption continues with what is still waiting.
+
   python -m decision_flywheel.command_recovery release-engine --profile P --expect-aws-account 123456789012 \\
       --books-bucket B --cyclotron-account UUID --run UUID --owner UUID --fence 7 --reason "why" \\
       [--worker-function NAME] [--apply]
@@ -51,6 +63,26 @@ def open_store(s3, books_bucket, aws_account, cyclotron_account):
     journal = S3Journal(payloads, "console", "catalog")
     results = S3RecordLake(payloads, RESULTS_DOMAIN, RESULTS_KIND)
     return S3ConsoleStorage(journal, results=results)
+
+
+def cancel_queued(args, identity, store, lambda_client):
+    lifetime = None
+    if args.end_dead_head:
+        lifetime = lambda_client.get_function_configuration(FunctionName=args.worker_function)["Timeout"]
+    try:
+        report = store.cancel_queued(
+            args.run, reason=args.reason, operator=identity["Arn"], end_dead_head=lifetime, apply=args.apply
+        )
+    except ValueError as error:
+        print(f"Refused: {error}", file=sys.stderr)
+        return 1
+    print(
+        ("APPLIED" if args.apply else "DRY RUN (nothing written; pass --apply)")
+        + f": {report['waiting']} waiting jobs"
+        + (f", {report['cancelled']} interrupted" if args.apply else "")
+        + (f"; ended the dead running job {report['endedHead']}" if report["endedHead"] else "")
+    )
+    return 0
 
 
 def decision_ledger(s3, books_bucket, aws_account, cyclotron_account, cyclotron_id):
@@ -179,6 +211,8 @@ def run(args, *, session):
     store = open_store(s3, args.books_bucket, identity["Account"], args.cyclotron_account)
     if args.command == "retry-failed":
         return retry_failed(args, identity, s3, store)
+    if args.command == "cancel-queued":
+        return cancel_queued(args, identity, store, session.client("lambda") if args.end_dead_head else None)
     if args.command == "release-engine":
         return release_engine(args, identity, s3, store, session.client("lambda"))
     if args.command == "diagnose":
@@ -227,7 +261,7 @@ def aws_session(profile, region):
 
 def parser():
     p = argparse.ArgumentParser(prog="command_recovery", description=__doc__.split("\n\n")[0])
-    p.add_argument("command", choices=("diagnose", "reconcile", "retry-failed", "release-engine"))
+    p.add_argument("command", choices=("diagnose", "reconcile", "retry-failed", "release-engine", "cancel-queued"))
     p.add_argument("--profile")
     p.add_argument("--region", default="us-east-1")
     p.add_argument("--expect-aws-account", required=True)
@@ -245,6 +279,9 @@ def parser():
     p.add_argument("--reason")
     p.add_argument("--dlq-url")
     p.add_argument("--queue-url", help="with --apply: also wake the run's next queued job at once (needs sqs:SendMessage)")
+    p.add_argument(
+        "--end-dead-head", action="store_true", help="cancel-queued: also end the run's running job if its claim is dead"
+    )
     p.add_argument("--apply", action="store_true", help="write; the default is a dry run")
     return p
 
@@ -254,9 +291,11 @@ def main(argv=None, *, session=None):
     args = p.parse_args(argv)
     if args.command == "retry-failed" and not (args.run and args.reason):
         p.error("retry-failed needs --run and --reason")
+    if args.command == "cancel-queued" and not (args.run and args.reason):
+        p.error("cancel-queued needs --run and --reason")
     if args.command == "release-engine" and not (args.run and args.owner and args.fence is not None and args.reason):
         p.error("release-engine needs --run, --owner, --fence and --reason")
-    if args.command not in ("retry-failed", "release-engine") and not args.job:
+    if args.command not in ("retry-failed", "release-engine", "cancel-queued") and not args.job:
         p.error(f"{args.command} needs --job")
     if args.command == "reconcile" and not (args.owner and args.fence and args.as_status and args.reason):
         p.error("reconcile needs --owner, --fence, --as and --reason")

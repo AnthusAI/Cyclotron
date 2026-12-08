@@ -532,8 +532,9 @@ scoped diagnostic evidence, not an automatic claim/paid-request reset.
 
 ### Reconciling a wedged command (operator)
 
-A worker that claims a command and then fails without a terminal receipt leaves the job `running`. The
-worker never takes it over and every redelivery fails closed and ends in the dead-letter queue. A run
+A worker that claims a command and then fails without a terminal receipt leaves the job `running`. A worker
+never takes over a claim that may still be live (the sweep ends one older than the worker's timeout plus the clock
+margin, see above) and every redelivery fails closed and ends in the dead-letter queue. A run
 accepts every command and runs them one at a time in acceptance order, so the jobs queued behind the wedged
 one keep waiting (their wake-up messages are re-sent with a 10 s to 120 s delay) until an operator ends it.
 `diagnose` reports `stuck: true`, `runningMinutes`, `blockedJobs` and the `runQueue` once a claim is older than
@@ -580,6 +581,36 @@ A decision job always ends with a receipt before the worker's limit, so a run's 
 * Five seconds before the limit the worker dumps every thread's stack (code locations only) to its log, and
   each step of a decision logs a `decision_phase` line (job id, step name, milliseconds since the claim), so
   a stall names its step.
+
+* Any other error after the claim (a storage failure, a bug) also ends the job: it gets one failed receipt with
+  code `source_refused` and a message naming the error's class only, the doorbell rings, and the invocation
+  carries on with the run's next job. If that receipt cannot be written, the original error is raised and the
+  claim is left for the sweep (below).
+* A canonical payload write is a create-only, content-addressed PUT on a client that makes one attempt, so
+  `S3Payloads.put` itself sends the identical bytes again after a transient failure (4 attempts in all, after
+  0.2, 0.4 and 0.8 s). A `PreconditionFailed` on any attempt means the bytes already landed and is verified by
+  reading them back. Only after the last attempt is the publication reported uncertain.
+
+### Claims left running by a dead worker
+
+To drop a run's whole backlog, `command_recovery cancel-queued --run UUID --reason TEXT [--end-dead-head] [--apply]` ends
+every waiting job as `interrupted` (audit record as each result; 200 per catalog commit; safe to re-run). It never
+ends a running job: a queue cannot move past one, so with `--end-dead-head` it first ends a running job whose claim is
+older than the worker timeout plus the margin (as failed, the sweep's rule), otherwise it refuses. A dry run prints
+the count.
+
+
+A claim can still outlive its invocation (the process was killed, or the receipt could not be written). The
+scheduled sweep reads every running job's claim time. A claim older than the worker's timeout plus
+`CLOCK_MARGIN_SECONDS` (the same rule that takes over a dead engine owner) belongs to an invocation the platform
+has already ended, so the sweep ends the job as `failed` in one fenced commit (the claim's fence moves, so a late
+write from the dead invocation is refused) with a `source_refused` receipt saying the worker ended without a
+receipt. The job's result records the prior owner, fence, age, the lifetime and that the sweep ended it; one
+`job_claim_ended` log line carries the same ids, the doorbell rings, and the sweep then starts the run's next
+head. A younger claim is never touched. This never repeats a paid call: unlike an operator `reconcile`, which
+refuses when the catalog points at a completed provider call, the sweep only ever ends the job as failed, and a
+resubmitted identical item is served from the shared request ledger's stored answer when that request had
+settled complete.
 
 ### Engines left owned by a dead worker
 

@@ -16,6 +16,7 @@ from itertools import islice
 from threading import RLock
 from uuid import uuid4
 
+from . import engine_ownership
 from .catalog_cold_rows import (
     COLD_TABLES,
     TERMINAL,
@@ -1971,8 +1972,9 @@ class S3ConsoleStorage:
     def _stuck_head(value, job, *, minutes=None):
         """Signal a running job that has held its run longer than ``minutes`` (a crashed worker never finishes).
 
-        The worker never takes a running claim over, so only an operator reconcile ends it; jobs queued behind
-        it wait until then. Claims written before ``at`` existed report the age as unknown.
+        A worker never takes over a claim that may still be live: an operator reconcile ends it, and so does the
+        sweep once the claim is older than the worker's timeout plus a clock margin (``end_dead_claim``). Jobs
+        queued behind it wait until then. Claims written before ``at`` existed report the age as unknown.
         """
         minutes = STUCK_HEAD_MINUTES if minutes is None else minutes
         claim = value["claims"].get(job["id"], {})
@@ -2112,7 +2114,16 @@ class S3ConsoleStorage:
             if entry is not None:
                 state = self._stuck_head(value, entry["row"])
                 if state["stuck"]:
-                    found.append({"id": job_id, "run_id": entry["row"]["run_id"], **state})
+                    claim = value["claims"][job_id]
+                    found.append(
+                        {
+                            "id": job_id,
+                            "run_id": entry["row"]["run_id"],
+                            "owner": claim["owner"],
+                            "fence": claim["fence"],
+                            **state,
+                        }
+                    )
         return sorted(found, key=lambda row: -row["runningMinutes"])
 
     def queue_state(self, job_id):
@@ -2414,6 +2425,144 @@ class S3ConsoleStorage:
 
         self._mutate(write)
         return audit
+
+    def end_dead_claim(self, job_id, *, owner, fence, lifetime, message):
+        """End a running job whose claim is older than its worker can live, as failed, in one fenced commit.
+
+        ``lifetime`` is the worker's timeout in seconds; the claim must be older than that plus
+        ``engine_ownership.CLOCK_MARGIN_SECONDS``, the rule that takes over a dead engine owner. The named
+        owner and fence must be the recorded ones. Unlike ``reconcile_command`` this does not look for a
+        completed provider call: a failed end never repeats one (the shared request ledger serves a
+        resubmitted identical item from its stored answer). The fence moves, so anything the dead invocation
+        still has in flight is refused, and the audit (prior owner and fence, age, who ended it) is the
+        failed receipt's result. Returns the audit, or None when nothing was ended: the job is no longer running,
+        or its claim is not yet older than the lifetime plus the margin. A different owner or fence is refused.
+        """
+        uuid(owner)
+        if type(fence) is not int or fence < 1 or type(lifetime) is not int or lifetime < 1:
+            raise ValueError("owner, positive fence and the worker's lifetime are required")
+        audit = {}
+
+        def write(value):
+            audit.clear()
+            audit.update(self._end_dead_in(value, job_id, owner, fence, lifetime, message) or {})
+
+        self._mutate(write)
+        return dict(audit) or None
+
+    def _end_dead_in(self, value, job_id, owner, fence, lifetime, message, by="sweep"):
+        """``end_dead_claim`` inside a change being built: the audit, or None when nothing is to be ended."""
+        entry = self._job_entry(value, job_id)
+        if entry is None:
+            raise ValueError("unknown command")
+        job, claim = entry["row"], value["claims"].get(job_id)
+        if job["status"] != "running":
+            return None
+        if not same_claim(claim, owner, fence):
+            raise ValueError("recorded owner and fence do not match")
+        if not claim.get("at"):
+            return None  # Its age is unknown, so it cannot be proven dead; an operator reconcile ends it.
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(claim["at"])).total_seconds()
+        if age <= lifetime + engine_ownership.CLOCK_MARGIN_SECONDS:
+            return None  # The invocation may still be running: leave the claim alone.
+        audit = {
+            "priorOwner": owner,
+            "priorFence": fence,
+            "ageSeconds": round(age),
+            "lifetimeSeconds": lifetime,
+            "reason": "the claim is older than a worker invocation can live",
+            "endedBy": by,
+            "at": now(),
+        }
+        claim["fence"] = fence + 1
+        job["status"] = "failed"
+        job["result"] = encoded({"refusal": {"code": "source_refused", "message": message}, "claimEnded": dict(audit)})
+        return audit
+
+    def cancel_queued(self, run_id, *, reason, operator, batch=200, end_dead_head=None, apply=False):
+        """Operator-only: end every waiting job of a run as ``interrupted``, never a running one.
+
+        Waiting jobs are the run's queue past its start, so they are cancelled oldest first, ``batch`` jobs per
+        catalog commit; each commit moves the queue start past the jobs it ends, so an interrupted run resumes
+        where it stopped when it is run again. Each job's result is the audit record (operator, reason, time,
+        ``cancel-queued``). A queue cannot move past a running job, so a run with one is refused unless
+        ``end_dead_head`` (the worker's lifetime in seconds) is given and that job's claim is older than the
+        lifetime plus the clock margin: it is then ended as failed (``end_dead_claim``) in the first commit.
+        With ``apply=False`` nothing is written. Returns ``{"waiting", "cancelled", "endedHead"}``.
+        """
+        uuid(run_id)
+        if not isinstance(reason, str) or len(reason.strip()) < 8 or not isinstance(operator, str) or not operator:
+            raise ValueError("a reason (at least 8 characters) and an operator identity are required")
+        if type(batch) is not int or batch < 1:
+            raise ValueError("a positive batch size is required")
+        first, last = queue_bounds(self._read(), run_id)
+        report = {"waiting": max(last - first + 1, 0), "cancelled": 0, "endedHead": None}
+        running = self._running(self._read(), run_id)
+        if running is not None and end_dead_head is None:
+            raise ValueError(f"job {running['id']} of this run is running; a queue cannot move past it. End it first")
+        if not apply:
+            return report
+        at = now()
+
+        def apply_batch(value):
+            ended = None
+            current = self._running(value, run_id)
+            if current is not None:
+                claim = value["claims"].get(current["id"])
+                if claim is None or end_dead_head is None:
+                    raise ValueError("a job of this run is running; a queue cannot move past it")
+                ended = self._end_dead_in(
+                    value,
+                    current["id"],
+                    claim["owner"],
+                    claim["fence"],
+                    end_dead_head,
+                    "the worker invocation ended without a receipt",
+                    "cancel-queued",
+                )
+                if ended is None:
+                    raise ValueError(f"job {current['id']} may still be running: its claim is younger than the worker's lifetime")
+                ended = current["id"]
+            start, end = queue_bounds(value, run_id)
+            done = []
+            for n in range(start, min(end, start + batch - 1) + 1):
+                entry = self._job_at(value, run_id, n)
+                job = one(value, "web_jobs", id=entry["row"]["id"])
+                if job is None:
+                    # A waiting job lives in its accepted record; ending it brings it into the head, as starting it does.
+                    job = deepcopy(entry["row"])
+                    table = value["snapshot"]["tables"]["web_jobs"]
+                    table.insert(next((i for i, r in enumerate(table) if r["_rowid"] > job["_rowid"]), len(table)), job)
+                    value["cold"]["hot"]["web_jobs"][job["id"]] = [entry["ordinal"], 1]
+                    if entry["actor"] is not None:
+                        value["actors"][job["id"]] = deepcopy(entry["actor"])
+                if job["status"] != "pending":
+                    raise ValueError("a waiting job is not pending; inspect the catalog")
+                job["status"] = "interrupted"
+                job["result"] = encoded(
+                    {
+                        "cancellation": {
+                            "jobId": job["id"],
+                            "from": "pending",
+                            "to": "interrupted",
+                            "reason": reason.strip(),
+                            "operator": operator,
+                            "at": at,
+                            "by": "cancel-queued",
+                        }
+                    }
+                )
+                done.append(n)
+            if done:
+                value["cold"]["next"][run_id] = done[-1] + 1
+            return len(done), ended
+
+        while True:
+            count, ended = self._mutate(apply_batch)
+            report["cancelled"] += count
+            report["endedHead"] = report["endedHead"] or ended
+            if count == 0:
+                return report
 
     def recover_interrupted(self):
         raise ValueError(

@@ -7,6 +7,7 @@ authorization. Importing this module neither imports an AWS SDK nor finds creds.
 import os
 import re
 import tempfile
+import time
 import weakref
 from dataclasses import dataclass
 from hashlib import sha256
@@ -135,11 +136,19 @@ def _verified_cache(client):
         return None
 
 
+# The clients make one attempt (a retried conditional write could turn a lost success into a later 412), so a
+# create-only put retries itself: the bytes are content-addressed, so sending them again is idempotent. A put
+# that already landed answers PreconditionFailed, which is verified by reading the stored bytes back.
+PUT_ATTEMPTS = 4
+PUT_BACKOFF_SECONDS = (0.2, 0.4, 0.8)
+
+
 class S3Payloads(_Payloads):
     """Native create-only S3 writes; SDK client is explicitly injected.
 
-    Repeated identical bytes are safe after a lost response. No mutable head,
-    dispatch permission or authoritative DynamoDB counter is introduced here.
+    Repeated identical bytes are safe after a lost response, so ``put`` itself sends them again, a bounded
+    number of times, after a transient failure. No mutable head, dispatch permission or authoritative
+    DynamoDB counter is introduced here.
     """
 
     def __init__(self, client, bucket, owner, scope):
@@ -152,29 +161,33 @@ class S3Payloads(_Payloads):
         ):
             raise ValueError("fixed bucket and expected bucket owner required")
         self.client, self.bucket, self.owner = client, bucket, owner
+        self.sleep = time.sleep
 
     def _key(self, digest):
         return f"{self.scope.key}/payloads/{digest}.blob"
 
     def put(self, content):
         reference = self._reference(content)
-        try:
-            self.client.put_object(
-                Bucket=self.bucket,
-                Key=self._key(reference.digest),
-                Body=content,
-                ExpectedBucketOwner=self.owner,
-                IfNoneMatch="*",
-                ContentType="application/octet-stream",
-                Metadata={"sha256": reference.digest},
-            )
-        except Exception as error:
-            code = error_code(error)
-            if code in ("PreconditionFailed", "ConditionalRequestConflict", "412", "409"):
-                self.get(reference)
-            else:
-                raise PayloadUncertain("canonical publication uncertain; retry identical bytes") from None
-        return reference
+        for attempt in range(PUT_ATTEMPTS):
+            try:
+                self.client.put_object(
+                    Bucket=self.bucket,
+                    Key=self._key(reference.digest),
+                    Body=content,
+                    ExpectedBucketOwner=self.owner,
+                    IfNoneMatch="*",
+                    ContentType="application/octet-stream",
+                    Metadata={"sha256": reference.digest},
+                )
+                return reference
+            except Exception as error:
+                if error_code(error) in ("PreconditionFailed", "ConditionalRequestConflict", "412", "409"):
+                    self.get(reference)  # Already published (maybe by an earlier attempt of this call): verify it.
+                    return reference
+                if attempt + 1 < PUT_ATTEMPTS:
+                    log.warning("transient S3 put failure on payload: %s; retrying identical bytes", cause_name(error))
+                    self.sleep(PUT_BACKOFF_SECONDS[attempt])
+        raise PayloadUncertain("canonical publication uncertain; retry identical bytes") from None
 
     def _fetch(self, reference):
         stream = None

@@ -338,7 +338,7 @@ def test_a_head_that_fails_permanently_is_not_retried(monkeypatch):
     assert [r["Key"] for kind, r in client.calls if kind == "get"].count(seeded.head_key) == 1
 
 
-def test_writes_and_conditional_puts_are_never_retried():
+def test_a_journal_head_write_is_never_retried_and_a_payload_put_repeats_identical_bytes():
     from .s3_journal import JournalUncertain
 
     j = journal()
@@ -357,7 +357,9 @@ def test_writes_and_conditional_puts_are_never_retried():
     j.payloads.client.put_object = failing
     with pytest.raises(JournalUncertain):
         j.commit(first, {"n": 2})
-    assert len(attempts) == 1
+    # The content-addressed payload put repeats identical bytes (4 attempts); the head, a conditional write
+    # that must never repeat, is not reached.
+    assert len(attempts) == 4 and len(set(attempts)) == 1 and "/payloads/" in attempts[0]
     j.payloads.client.put_object = real
 
 
