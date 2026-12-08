@@ -570,7 +570,7 @@ Resources:
     Properties:
       Code:
         S3Bucket: cdk-hnb659fds-assets-682849160744-us-east-1
-        S3Key: cyclotron-console/backend/2f99ef425c37243efea1feeeca9f4c6d474d828598f72fcb70100837b85f809a
+        S3Key: cyclotron-console/backend/50aae4108dc0787292b002dd29c1069cadd2ee18b51265236c67d61bfb94214f
       FunctionName: cyclotron-console-bff
       Handler: decision_flywheel.cloud_entry.bff_handler
       MemorySize: 3008
@@ -696,7 +696,7 @@ Resources:
     Properties:
       Code:
         S3Bucket: cdk-hnb659fds-assets-682849160744-us-east-1
-        S3Key: cyclotron-console/backend/2f99ef425c37243efea1feeeca9f4c6d474d828598f72fcb70100837b85f809a
+        S3Key: cyclotron-console/backend/50aae4108dc0787292b002dd29c1069cadd2ee18b51265236c67d61bfb94214f
       FunctionName: cyclotron-console-worker
       Handler: decision_flywheel.cloud_entry.worker_handler
       MemorySize: 3008
@@ -1037,7 +1037,7 @@ Resources:
         - Name: CYCLOTRON_PACKAGE_BUCKET
           Value: cdk-hnb659fds-assets-682849160744-us-east-1
         - Name: CYCLOTRON_PACKAGE_KEY
-          Value: cyclotron-console/backend/2f99ef425c37243efea1feeeca9f4c6d474d828598f72fcb70100837b85f809a
+          Value: cyclotron-console/backend/50aae4108dc0787292b002dd29c1069cadd2ee18b51265236c67d61bfb94214f
         - Name: CYCLOTRON_RETRAIN_ROLE_ARN
           Value:
             Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cyclotron-retraining-task
