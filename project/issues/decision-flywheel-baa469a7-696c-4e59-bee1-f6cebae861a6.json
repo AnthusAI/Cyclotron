@@ -1,0 +1,35 @@
+{
+  "id": "decision-flywheel-baa469a7-696c-4e59-bee1-f6cebae861a6",
+  "title": "Derive loop can page backwards and spin on the event loop",
+  "description": "After the receipts deploy (0e778c9), each decision's decision_phase log shows derive_page with a cursor that sometimes moves backwards (119680 then 119675). EmbeddedCyclotron._sync (src/decision_flywheel/embedded_cyclotron.py ~1378) loops 'while True' over wheel.trace_events pages, runs synchronously on the worker's event loop, and stops only on an empty page. S3RuntimeStores trace_events sets cursor to the last row's id, and _rows yields legacy, lake, chunk and held events in sections that may not be in id order, so a page's last id can be lower than the previous cursor. That is the likely cause of the 11-08 and 12-05 hangs (the job reached the runtime commits and never wrote root records). Investigate whether the loop can spin; make it bounded (cursor must advance strictly, refuse a backwards page), keep its id ordering correct, and move the blocking work off the event loop (asyncio.to_thread) so the cooperative deadline can fire. Gherkin + unit specs required.",
+  "type": "bug",
+  "status": "open",
+  "priority": 1,
+  "assignee": null,
+  "creator": null,
+  "parent": null,
+  "labels": [],
+  "dependencies": [],
+  "comments": [
+    {
+      "id": "da62c9bf-77e0-4e9e-9ff5-489b6ce00304",
+      "author": "home",
+      "text": "Fixed in PR https://github.com/AnthusAI/Cyclotron/pull/206: derive pages must advance strictly or fail loudly (derive_page_refused). Moving _sync off the event loop is not done.",
+      "created_at": "2026-12-05T16:07:53.873469Z",
+      "comment_type": "default"
+    }
+  ],
+  "created_at": "2026-12-05T14:13:59.519919Z",
+  "updated_at": "2026-12-05T16:07:53.874141Z",
+  "closed_at": null,
+  "agent": {
+    "platform": "claude_code",
+    "model": "claude-opus-5-5"
+  },
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {
+    "project_label": "decision-flywheel",
+    "source": "shared"
+  }
+}

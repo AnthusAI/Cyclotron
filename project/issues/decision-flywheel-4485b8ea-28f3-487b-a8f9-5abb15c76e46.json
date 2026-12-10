@@ -1,0 +1,35 @@
+{
+  "id": "decision-flywheel-4485b8ea-28f3-487b-a8f9-5abb15c76e46",
+  "title": "reconcile --queue-url reported none waiting while the run had a pending head",
+  "description": "On 2026-12-05 'reconcile --apply --queue-url' for job 836ccede (run 405d7b6c) printed 'woke the next queued job: none waiting' while the run had a pending head behind it. wake_head reads store.command_recovery(job)['runId'] then store.queue_head(run_id). Find out why queue_head returned None right after the reconcile commit (stale catalog read, cold-row head, or ordering) and fix it with a spec.",
+  "type": "bug",
+  "status": "open",
+  "priority": 1,
+  "assignee": null,
+  "creator": null,
+  "parent": null,
+  "labels": [],
+  "dependencies": [],
+  "comments": [
+    {
+      "id": "d472e1f2-876d-4d10-81ef-21536d7fb04c",
+      "author": "home",
+      "text": "PR https://github.com/AnthusAI/Cyclotron/pull/206: reconcile wake now reports why nothing woke. The store never returned no head with a pending job and nothing running in fuzzing; likely another worker had already started the head.",
+      "created_at": "2026-12-05T16:07:53.924262Z",
+      "comment_type": "default"
+    }
+  ],
+  "created_at": "2026-12-05T14:13:59.639811Z",
+  "updated_at": "2026-12-05T16:07:53.924470Z",
+  "closed_at": null,
+  "agent": {
+    "platform": "claude_code",
+    "model": "claude-opus-5-5"
+  },
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {
+    "project_label": "decision-flywheel",
+    "source": "shared"
+  }
+}

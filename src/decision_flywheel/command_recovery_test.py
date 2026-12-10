@@ -309,3 +309,106 @@ def test_release_engine_refuses_an_owner_that_may_be_alive_or_is_not_the_one_nam
     assert release(client, run, str(uuid4()), fence, "--apply", at=written, now=written + timedelta(hours=2)) == 1
     assert release(client, run, owner, fence + 1, "--apply", at=written, now=written + timedelta(hours=2)) == 1
     assert root.journal.read().value["owner"] == owner
+
+
+# cancel-queued ------------------------------------------------------------------------------------------------
+
+
+class CancelSession(Session):
+    def client(self, name, **kw):
+        return Lambda() if name == "lambda" else super().client(name)
+
+
+def cancel_cli(run, session, *extra):
+    return main(
+        [
+            "cancel-queued",
+            "--expect-aws-account", "111111111111",
+            "--books-bucket", "synthetic-bucket",
+            "--cyclotron-account", "account-a",
+            "--run", run["id"],
+            "--reason", "owner chose to drop the backlog",
+            *extra,
+        ],
+        session=session,
+    )  # fmt: skip
+
+
+def backlog(count, *, running_for=None):
+    client = ConditionalS3()
+    s = open_store(client, "synthetic-bucket", "111111111111", "account-a")
+    s.initialize()
+    run = s.create_run("Live", "live", {})
+    jobs = [s.command(run["id"], f"req-{n}", "publication", ITEM) for n in range(count)]
+    if running_for is not None:
+        from datetime import datetime, timedelta, timezone
+
+        s.claim_command(owner=str(uuid4()), job_id=jobs[0]["id"])
+        at = (datetime.now(timezone.utc) - timedelta(seconds=running_for)).isoformat()
+        s._mutate(lambda value: value["claims"][jobs[0]["id"]].__setitem__("at", at))
+    return client, s, run, jobs
+
+
+def test_cancel_queued_dry_run_counts_and_writes_nothing(capsys):
+    client, s, run, jobs = backlog(5)
+    before = s.journal.read().revision
+    assert cancel_cli(run, CancelSession(client)) == 0
+    out = capsys.readouterr().out
+    assert "DRY RUN" in out and "5 waiting jobs" in out
+    assert s.journal.read().revision == before and s.queue_counts(run["id"])["pending"] == 5
+
+
+def test_cancel_queued_interrupts_every_waiting_job_in_batches_with_an_audit_and_leaves_no_ready_head():
+    client, s, run, jobs = backlog(7)
+    report = s.cancel_queued(run["id"], reason="owner chose to drop it", operator="arn:aws:iam::1:user/op", batch=3, apply=True)
+    assert report["waiting"] == 7 and report["cancelled"] == 7
+    rows = {j["id"]: j for j in s.jobs(run["id"])}
+    assert {r["status"] for r in rows.values()} == {"interrupted"}
+    audit = rows[jobs[3]["id"]]["result"]["cancellation"]
+    assert (audit["by"], audit["operator"], audit["to"]) == ("cancel-queued", "arn:aws:iam::1:user/op", "interrupted")
+    assert s.ready_heads() == [] and s.queue_head(run["id"]) is None and s.queue_counts(run["id"]) == {"pending": 0, "running": 0}
+    assert s.cancel_queued(run["id"], reason="owner chose to drop it", operator="op", apply=True)["cancelled"] == 0
+    # A job accepted afterwards is a normal waiting job again.
+    later = s.command(run["id"], "req-later", "publication", ITEM)
+    assert s.queue_state(later["id"])["ready"]
+
+
+def test_cancel_queued_resumes_after_an_interruption():
+    client, s, run, jobs = backlog(6)
+    real, calls = s._mutate, []
+
+    def interrupted(fn):
+        calls.append(1)
+        if len(calls) == 3:
+            raise RuntimeError("the worker of this command died")
+        return real(fn)
+
+    s._mutate = interrupted
+    with pytest.raises(RuntimeError):
+        s.cancel_queued(run["id"], reason="owner chose to drop it", operator="op", batch=2, apply=True)
+    s._mutate = real
+    assert s.queue_counts(run["id"])["pending"] == 2
+    assert s.cancel_queued(run["id"], reason="owner chose to drop it", operator="op", batch=2, apply=True)["cancelled"] == 2
+    assert s.queue_counts(run["id"])["pending"] == 0
+
+
+def test_cancel_queued_never_ends_a_running_job_and_refuses_while_one_runs():
+    client, s, run, jobs = backlog(4, running_for=5)
+    with pytest.raises(ValueError, match="running"):
+        s.cancel_queued(run["id"], reason="owner chose to drop it", operator="op", apply=True)
+    assert [j["status"] for j in reversed(s.jobs(run["id"]))] == ["running", "pending", "pending", "pending"]
+
+
+def test_cancel_queued_can_end_a_dead_head_with_the_sweeps_rule_and_cancel_what_waits_behind_it(capsys):
+    client, s, run, jobs = backlog(4, running_for=900 + 61)
+    assert cancel_cli(run, CancelSession(client), "--end-dead-head", "--apply") == 0
+    assert "ended the dead running job" in capsys.readouterr().out
+    statuses = [j["status"] for j in reversed(s.jobs(run["id"]))]
+    assert statuses == ["failed", "interrupted", "interrupted", "interrupted"]
+    assert s.ready_heads() == [] and s.queue_counts(run["id"]) == {"pending": 0, "running": 0}
+
+
+def test_cancel_queued_leaves_a_head_that_may_still_be_live():
+    client, s, run, jobs = backlog(3, running_for=900 + 30)
+    assert cancel_cli(run, CancelSession(client), "--end-dead-head", "--apply") == 1
+    assert [j["status"] for j in reversed(s.jobs(run["id"]))] == ["running", "pending", "pending"]

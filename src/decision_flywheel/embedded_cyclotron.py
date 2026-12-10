@@ -114,6 +114,7 @@ __all__ = [
     "Cyclotron",
     "CyclotronDefinition",
     "Decision",
+    "DerivePagingError",
     "ExecutionGuard",
     "FileLease",
     "Review",
@@ -126,6 +127,10 @@ _NO_LABEL = object()  # review() was called without a single label
 
 
 ITERATION_EXAMPLES = "iteration_examples"
+
+
+class DerivePagingError(RuntimeError):
+    """The event log answered a derive page that does not move strictly forward."""
 
 
 class Cyclotron:
@@ -150,6 +155,7 @@ class Cyclotron:
         learning: str = "inline",
         max_superseded_passes: int = 3,
         storage=None,
+        failed_decision_attempts: int | None = None,
     ):
         if not isinstance(definition, CyclotronDefinition):
             raise ValueError("definition must be a CyclotronDefinition")
@@ -183,6 +189,11 @@ class Cyclotron:
         # After this many superseded passes in a row, an output's next pass keeps the store lock through
         # its provider calls, so it cannot be superseded again.
         self.max_superseded_passes = max_superseded_passes
+        # A decision whose shared request failed is tried again, up to this many attempts in all, when the same
+        # item is sent again; None keeps every failed request until an operator retries it.
+        if failed_decision_attempts is not None and (type(failed_decision_attempts) is not int or failed_decision_attempts < 1):
+            raise ValueError("failed_decision_attempts must be a positive integer or None")
+        self.failed_decision_attempts = failed_decision_attempts
         self.definition, self.optimizer, self.program = definition, optimizer, review_program
         self.observer = observer or (lambda event: None)
         self.storage = storage
@@ -262,6 +273,7 @@ class Cyclotron:
             share_supporting_questions=seeds.sharing(created=saved is None),
             storage=self.storage.batch_storage if self.storage is not None else None,
         )
+        self.shared.failed_attempts = self.failed_decision_attempts
         # None is reserved for explicitly uncapped shared workloads (hosted
         # publication runs); bounded offline callers retain per-open limits.
         self.shared.max_requests = (
@@ -1365,6 +1377,21 @@ class Cyclotron:
             self.versions[cid] = VersionTracker.from_json(saved["tracker"])
             self._seen[cid] = saved["seen"]
 
+    def _require_forward(self, cid: str, page: Mapping[str, Any]) -> None:
+        """Refuse a page that does not move strictly past the position derived so far.
+
+        Event ids ascend within a page and the page's cursor is its last id, so every accepted page moves the
+        position forward and the loop ends at the end of the log. Anything else would be read again and again.
+        """
+        ids = [event["event_id"] for event in page["events"]]
+        after = self._seen[cid]
+        if ids[0] > after and page["cursor"] == ids[-1] and all(low < high for low, high in zip(ids, ids[1:])):
+            return
+        phase("derive_page_refused", after=after, first=ids[0], last=ids[-1], cursor=page["cursor"])
+        raise DerivePagingError(
+            f"event log page for {cid} does not advance past event {after}: ids {ids[0]}..{ids[-1]}, cursor {page['cursor']}"
+        )
+
     def _sync(self) -> None:
         """Derive reviews, versions and subscribe events from classifier events.
 
@@ -1381,6 +1408,7 @@ class Cyclotron:
                 page = wheel.trace_events(after_event_id=self._seen[cid], limit=1000)
                 if not page["events"]:
                     break
+                self._require_forward(cid, page)
                 previous_tracker = deepcopy(self.versions[cid])
                 page_events = []
                 next_cursor = max(cursor, page["cursor"])

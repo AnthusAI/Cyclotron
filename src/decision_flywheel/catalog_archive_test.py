@@ -11,7 +11,7 @@ from .catalog_snapshot import encode
 from .catalog_storage_test import populated
 from .payload_index import DynamoPayloadIndex
 from .payload_index_test import Dynamo
-from .storage_payloads import FilePayloads, PayloadUnavailable, PayloadUncertain, S3Payloads
+from .storage_payloads import FilePayloads, PayloadUnavailable, S3Payloads
 from .storage_payloads_test import S3
 from .web_store import WebStore
 
@@ -70,18 +70,16 @@ def test_changed_membership_or_missing_record_fails_despite_existing_index_hints
         archive.read(publication.manifest)
 
 
-def test_lost_s3_row_publication_can_retry_same_catalog_without_selecting_a_head(tmp_path):
+def test_lost_s3_row_publication_is_verified_by_the_put_retry_and_the_catalog_publishes(tmp_path):
     client = S3()
     scope = StorageScope("a", "w")
     payloads = S3Payloads(client, "synthetic-bucket", "111111111111", scope)
+    payloads.sleep = lambda seconds: None
     archive = CatalogArchive(payloads, scope)
     snapshot = populated(tmp_path / "source.sqlite").catalog_storage.export()
-    client.lose_response = True
-    with pytest.raises(PayloadUncertain):
-        archive.publish(snapshot)
-    assert len(client.objects) == 1
-    client.lose_response = False
+    client.lose_response = True  # each row lands but its answer is lost; the retry verifies the stored bytes
     publication = archive.publish(snapshot)
+    client.lose_response = False
     assert archive.read(publication.manifest) == snapshot
     assert len(client.objects) == len(set(publication.records)) + 1
 

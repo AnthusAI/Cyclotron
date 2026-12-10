@@ -532,7 +532,10 @@ def test_an_item_with_an_unfinished_shared_request_is_refused_with_a_receipt_ins
 
 
 def test_a_decision_still_running_near_the_platform_limit_ends_with_a_receipt_and_frees_the_run(identity, monkeypatch):
-    from .hosted_command_worker import WRAP_UP_SECONDS
+    from . import hosted_command_worker
+    from .hosted_command_worker import PROVIDER_SETTLE_SECONDS, WRAP_UP_SECONDS
+
+    monkeypatch.setattr(hosted_command_worker, "PROVIDER_FLOOR_SECONDS", 0.05)
 
     (bff, worker, model, store, config, account, *_, sent, targets, app), wrapped = fixture(identity, monkeypatch)
     run_id = targets[0].run_id
@@ -554,21 +557,20 @@ def test_a_decision_still_running_near_the_platform_limit_ends_with_a_receipt_an
                 json=body("decide", {"bindingRevision": "binding-one", "item": new_item("hn-1")}, "req-first-0001"),
             )
             assert first.status_code == 202
-            outcome = await worker.worker().process(sent.pop(0), lambda: WRAP_UP_SECONDS + 0.05)
+            outcome = await worker.worker().process(sent.pop(0), lambda: WRAP_UP_SECONDS + PROVIDER_SETTLE_SECONDS + 0.1)
             # The provider call is stopped before the decision's own deadline, so its request is settled failed.
             assert outcome == {"status": "failed", "jobId": first.json()["jobId"], "code": "provider_failed"}
             assert state["dispatched"] == 1
             assert not any(j["status"] == "running" for j in store.jobs(run_id))
             state["hang"] = False
-            # The same item again must not pay twice: its request may have reached the provider.
+            # The same item again is tried again (a failed attempt is not a kept answer) and now completes.
             job, receipt = await decide(http, worker, sent, new_item("hn-1"), "req-second-0002")
-            assert receipt.status_code == 409 and receipt.json()["code"] == "source_refused"
-            assert "operator retry" in receipt.json()["message"]
-            assert state["dispatched"] == 1
+            assert receipt.status_code == 200
+            assert state["dispatched"] == 2
             # The run is free and the engine owners are released: another item is decided normally.
             _, receipt = await decide(http, worker, sent, new_item("hn-2"))
             assert receipt.status_code == 200
-            assert state["dispatched"] == 2
+            assert state["dispatched"] == 3
 
     asyncio.run(go())
 
@@ -577,12 +579,13 @@ def test_a_decision_that_blocks_the_event_loop_still_ends_with_a_receipt_before_
     import time
 
     from . import hosted_command_worker
-    from .hosted_command_worker import WRAP_UP_SECONDS
+    from .hosted_command_worker import PROVIDER_SETTLE_SECONDS, WRAP_UP_SECONDS
 
     (bff, worker, model, store, config, account, *_, sent, targets, app), wrapped = fixture(identity, monkeypatch)
     run_id = targets[0].run_id
     # The cooperative deadline cannot fire while the loop is blocked; the watchdog fires first here.
-    monkeypatch.setattr(hosted_command_worker, "WATCHDOG_SECONDS", WRAP_UP_SECONDS + 0.2)
+    monkeypatch.setattr(hosted_command_worker, "PROVIDER_FLOOR_SECONDS", 0.05)
+    monkeypatch.setattr(hosted_command_worker, "WATCHDOG_SECONDS", WRAP_UP_SECONDS + PROVIDER_SETTLE_SECONDS + 0.2)
     seen = {}
 
     async def blocking(*args, **kwargs):
@@ -600,7 +603,9 @@ def test_a_decision_that_blocks_the_event_loop_still_ends_with_a_receipt_before_
             )
             seen["job"] = first.json()["jobId"]
             started = time.monotonic()
-            outcome = await worker.worker().process(sent.pop(0), lambda: WRAP_UP_SECONDS + 0.4 - (time.monotonic() - started))
+            outcome = await worker.worker().process(
+                sent.pop(0), lambda: WRAP_UP_SECONDS + PROVIDER_SETTLE_SECONDS + 0.4 - (time.monotonic() - started)
+            )
             assert outcome["status"] == "failed"
             receipt = await http.get(f"/machine/publications/alpha/commands/{seen['job']}")
             assert receipt.status_code == 409 and "operator reconciliation" in receipt.json()["message"]
@@ -642,7 +647,7 @@ def test_a_job_is_not_claimed_when_no_time_is_left_to_wrap_it_up(identity, monke
     asyncio.run(go())
 
 
-def test_a_failed_provider_call_ends_with_a_receipt_frees_the_run_and_is_not_paid_for_twice(identity, monkeypatch):
+def test_a_failed_provider_call_ends_with_a_receipt_frees_the_run_and_is_tried_again_when_sent_again(identity, monkeypatch):
     (bff, worker, model, store, config, account, *_, sent, targets, app), wrapped = fixture(identity, monkeypatch)
     run_id = targets[0].run_id
     real = model.classify_many
@@ -662,12 +667,11 @@ def test_a_failed_provider_call_ends_with_a_receipt_frees_the_run_and_is_not_pai
             assert receipt.status_code == 409 and receipt.json()["code"] == "provider_failed"
             assert "synthetic" not in receipt.json()["message"]
             assert not any(j["status"] == "running" for j in store.jobs(run_id))
-            # The same item again hits the failed shared request: a recorded refusal and no second provider call.
+            # The same item again is tried again: a failed attempt is not a kept answer.
             state["fail"] = False
             job, receipt = await decide(http, worker, sent, new_item("hn-1"))
-            assert receipt.status_code == 409 and receipt.json()["code"] == "source_refused"
-            assert "operator retry" in receipt.json()["message"]
-            assert state["dispatched"] == 1
+            assert receipt.status_code == 200
+            assert state["dispatched"] == 1  # counts failed calls only
             # The run is free: another item is decided normally.
             _, receipt = await decide(http, worker, sent, new_item("hn-2"))
             assert receipt.status_code == 200
@@ -713,7 +717,7 @@ def test_a_reservation_that_cannot_be_written_ends_with_a_receipt_frees_the_run_
     asyncio.run(go())
 
 
-def test_a_failed_write_after_the_model_was_called_still_leaves_the_job_for_an_operator(identity, monkeypatch):
+def test_a_failed_write_after_the_model_was_called_ends_the_job_failed_so_the_queue_moves_on(identity, monkeypatch):
     (bff, worker, model, store, config, account, *_, sent, targets, app), wrapped = fixture(identity, monkeypatch)
     state = {"dispatched": 0}
     real_call = model.classify_many
@@ -735,15 +739,16 @@ def test_a_failed_write_after_the_model_was_called_still_leaves_the_job_for_an_o
                 json=body("decide", {"bindingRevision": "binding-one", "item": new_item("hn-1")}, "req-paid"),
             )
             assert response.status_code == 202
-            with pytest.raises(RecordUncertain):
-                await worker.worker().process(sent.pop(0))
-            assert state["dispatched"] == 1
-            assert any(j["status"] == "running" for j in store.jobs(targets[0].run_id))
+            outcome = await worker.worker().process(sent.pop(0))
+            assert outcome["status"] == "failed" and state["dispatched"] == 1
+            assert [j["status"] for j in store.jobs(targets[0].run_id)] == ["failed"]
 
     asyncio.run(go())
 
 
-def test_after_an_operator_retry_a_failed_decision_is_made_by_sending_its_item_again(identity, monkeypatch, capsys):
+def test_after_an_operator_retry_an_exhausted_failed_decision_is_made_by_sending_its_item_again(identity, monkeypatch, capsys):
+    from .hosted_publications import FAILED_DECISION_ATTEMPTS
+
     (bff, worker, model, store, config, account, *_, sent, targets, app), wrapped = fixture(identity, monkeypatch)
     real = model.classify_many
     state = {"fail": True, "dispatched": 0}
@@ -771,25 +776,28 @@ def test_after_an_operator_retry_a_failed_decision_is_made_by_sending_its_item_a
 
     async def go():
         async with client(wrapped, config, account) as http:
-            _, receipt = await decide(http, worker, sent, new_item("hn-1"))
-            assert receipt.json()["code"] == "provider_failed"
+            for _ in range(FAILED_DECISION_ATTEMPTS):  # each send tries again until the attempts are used up
+                _, receipt = await decide(http, worker, sent, new_item("hn-1"))
+                assert receipt.json()["code"] == "provider_failed"
+            used = FAILED_DECISION_ATTEMPTS
+            assert state["dispatched"] == used
             state["fail"] = False
             # A dry run changes nothing: the item is still refused, with no provider call.
             assert recovery() == 0
             assert "DRY RUN" in capsys.readouterr().out
             _, receipt = await decide(http, worker, sent, new_item("hn-1"))
-            assert receipt.json()["code"] == "source_refused" and state["dispatched"] == 1
+            assert receipt.json()["code"] == "source_refused" and state["dispatched"] == used
             # The operator's retry makes no provider call of its own; sending the item again does.
             assert recovery("--apply") == 0
             assert "APPLIED: 1 failed requests" in capsys.readouterr().out
-            assert state["dispatched"] == 1
+            assert state["dispatched"] == used
             _, receipt = await decide(http, worker, sent, new_item("hn-1"))
-            assert receipt.status_code == 200 and state["dispatched"] == 2
+            assert receipt.status_code == 200 and state["dispatched"] == used + 1
             # Nothing is left to retry, and the decision is not paid for again.
             assert recovery() == 0
             assert "0 failed requests" in capsys.readouterr().out
             _, receipt = await decide(http, worker, sent, new_item("hn-1"))
-            assert receipt.status_code == 200 and state["dispatched"] == 2
+            assert receipt.status_code == 200 and state["dispatched"] == used + 1
 
     asyncio.run(go())
 

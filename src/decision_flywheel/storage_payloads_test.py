@@ -90,15 +90,69 @@ def test_changed_bytes_under_an_existing_digest_fail_closed(payloads):
         payloads.put(b'{ "preserve": true }')
 
 
-def test_lost_s3_response_can_retry_identical_immutable_bytes():
+def test_lost_s3_response_is_resolved_by_the_put_itself_verifying_the_stored_bytes():
     client = S3()
     payloads = S3Payloads(client, "synthetic-bucket", "111111111111", StorageScope("a", "w"))
-    client.lose_response = True
-    with pytest.raises(PayloadUncertain):
-        payloads.put(b"exact raw bytes")
-    client.lose_response = False
+    payloads.sleep = lambda seconds: None
+    client.lose_response = True  # the object lands, the answer is lost; the retry meets PreconditionFailed
     reference = payloads.put(b"exact raw bytes")
     assert payloads.get(reference) == b"exact raw bytes" and len(client.objects) == 1
+    assert [kind for kind, _ in client.calls[:3]] == ["put", "put", "get"]
+
+
+class FlakyPutS3(S3):
+    """Fails the first ``failures`` PUTs with ``error`` before storing anything."""
+
+    def __init__(self, error, failures):
+        super().__init__()
+        self.error, self.failures = error, failures
+
+    def put_object(self, **request):
+        if self.failures:
+            self.failures -= 1
+            self.calls.append(("put", request))
+            raise self.error
+        return super().put_object(**request)
+
+
+def flaky_put(error, failures):
+    client = FlakyPutS3(error, failures)
+    payloads = S3Payloads(client, "synthetic-bucket", "111111111111", StorageScope("a", "w"))
+    payloads.sleeps = []
+    payloads.sleep = payloads.sleeps.append
+    return payloads, client
+
+
+def test_put_sends_identical_bytes_again_after_a_transient_failure_and_then_succeeds():
+    payloads, client = flaky_put(ClientError("SlowDown", 503), 3)
+    reference = payloads.put(b"exact raw bytes")
+    assert payloads.get(reference) == b"exact raw bytes"
+    puts = [request for kind, request in client.calls if kind == "put"]
+    assert len(puts) == 4 and {request["Body"] for request in puts} == {b"exact raw bytes"}
+    assert payloads.sleeps == [0.2, 0.4, 0.8]
+
+
+def test_put_is_uncertain_only_after_its_last_attempt():
+    payloads, client = flaky_put(TimeoutError("synthetic"), 4)
+    with pytest.raises(PayloadUncertain):
+        payloads.put(b"exact raw bytes")
+    assert [kind for kind, _ in client.calls].count("put") == 4 and len(payloads.sleeps) == 3
+    assert client.objects == {}
+
+
+def test_a_precondition_failure_on_a_retry_verifies_by_reading_and_does_not_retry_again():
+    payloads, client = flaky_put(ClientError("SlowDown", 503), 1)
+    client.objects[payloads._key(payloads._reference(b"exact raw bytes").digest)] = b"exact raw bytes"
+    assert payloads.put(b"exact raw bytes").length == 15
+    kinds = [kind for kind, _ in client.calls]
+    assert kinds == ["put", "put", "get"]
+
+
+def test_a_precondition_failure_over_different_stored_bytes_still_fails_closed():
+    payloads, client = flaky_put(ClientError("SlowDown", 503), 1)
+    client.objects[payloads._key(payloads._reference(b"exact raw bytes").digest)] = b"something else!"
+    with pytest.raises(PayloadCorrupt):
+        payloads.put(b"exact raw bytes")
 
 
 def test_s3_stream_is_bounded_even_when_content_length_lies():

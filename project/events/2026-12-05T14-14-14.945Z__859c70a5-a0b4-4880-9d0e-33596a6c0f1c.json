@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "event_id": "859c70a5-a0b4-4880-9d0e-33596a6c0f1c",
+  "issue_id": "decision-flywheel-eb7d90f4-2312-49ab-a9b8-ab88ded7120a",
+  "event_type": "issue_deleted",
+  "occurred_at": "2026-12-05T14:14:14.945Z",
+  "actor_id": "home",
+  "payload": {
+    "title": "probe",
+    "issue_type": "task",
+    "status": "open"
+  }
+}

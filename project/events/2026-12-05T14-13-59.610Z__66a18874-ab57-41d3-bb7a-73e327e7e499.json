@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "event_id": "66a18874-ab57-41d3-bb7a-73e327e7e499",
+  "issue_id": "decision-flywheel-3d9a2017-c73c-4860-945a-626de06fbdc0",
+  "event_type": "issue_created",
+  "occurred_at": "2026-12-05T14:13:59.610Z",
+  "actor_id": "home",
+  "payload": {
+    "title": "Operator tools default to S3's regional endpoint",
+    "description": "command_recovery and the other operator scripts build boto3 S3 clients on the global endpoint; from operator machines botocore needs AWS_S3_US_EAST_1_REGIONAL_ENDPOINT=regional to reach the books bucket reliably. Default the operator tools' S3 client to the regional endpoint for the given --region (no environment variable needed).",
+    "issue_type": "task",
+    "status": "open",
+    "priority": 2,
+    "assignee": null,
+    "parent": null,
+    "labels": [],
+    "agent": {
+      "platform": "claude_code",
+      "model": "claude-opus-5-5"
+    }
+  }
+}

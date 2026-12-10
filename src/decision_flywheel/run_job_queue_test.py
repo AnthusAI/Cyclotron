@@ -348,3 +348,130 @@ def test_validating_a_catalog_with_thousands_of_claimed_jobs_stays_linear():
     started = time.monotonic()
     s._validate(value)
     assert time.monotonic() - started < 2.0  # one scan per claim over 4000 jobs (16 million row visits) took far longer
+
+
+# A job that fails after its claim, and a claim that outlives its invocation, never hold their run's queue.
+
+
+class Doorbell:
+    def __init__(self):
+        self.rung = []
+
+    def notify(self, job, actor, status):
+        self.rung.append((job["id"], status))
+
+
+def failing_after_claim(worker, error):
+    real = worker.runtime_for_command
+    state = {"fail": True}
+
+    def runtime(view, guard, check):
+        if state["fail"]:
+            state["fail"] = False  # only the first job fails; the next one runs normally
+            raise error
+        return real(view, guard, check)
+
+    worker.runtime_for_command = runtime
+
+
+def test_an_error_after_the_claim_ends_the_job_with_one_failed_receipt_and_the_run_keeps_draining(capsys):
+    s, run, auth, sessions, cookie, actor, state, model, worker = worker_setup()
+    worker.decision_events = Doorbell()
+    failing_after_claim(worker, RuntimeError("secret job text"))
+    first = s.enqueue_authorized_command(run["id"], "first", "prepare", {}, actor)
+    second = s.enqueue_authorized_command(run["id"], "second", "prepare", {}, actor)
+    refs = {"accountId": actor.account_id, "runId": run["id"]}
+    assert asyncio.run(worker.deliver({**refs, "jobId": first["id"]}))["jobId"] == second["id"]
+    jobs = {j["id"]: j for j in s.jobs(run["id"])}
+    assert jobs[first["id"]]["status"] == "failed" and jobs[second["id"]]["status"] == "completed"
+    refusal = jobs[first["id"]]["result"]["refusal"]
+    assert refusal["code"] == "source_refused" and "RuntimeError" in refusal["message"]
+    assert "secret job text" not in json.dumps(jobs[first["id"]]["result"])
+    assert worker.decision_events.rung == [(first["id"], "failed"), (second["id"], "completed")]
+    out = capsys.readouterr().out
+    assert "decision_failed_after_claim RuntimeError" in out and "secret job text" not in out
+
+
+def test_when_the_failed_receipt_cannot_be_written_the_original_error_is_raised_and_only_its_class_is_logged(capsys):
+    s, run, auth, sessions, cookie, actor, state, model, worker = worker_setup()
+    failing_after_claim(worker, RuntimeError("original"))
+    first = s.enqueue_authorized_command(run["id"], "first", "prepare", {}, actor)
+    real = s.finish_command
+
+    def refuse(*args, **kwargs):
+        raise OSError("secret storage detail")
+
+    s.finish_command = refuse
+    with pytest.raises(RuntimeError, match="original"):
+        asyncio.run(worker.deliver({"accountId": actor.account_id, "runId": run["id"], "jobId": first["id"]}))
+    s.finish_command = real
+    out = capsys.readouterr().out
+    assert "decision_receipt_failed" in out and "secret storage detail" not in out
+    assert s.jobs(run["id"])[0]["status"] == "running"  # the sweep ends this claim once its invocation cannot be alive
+
+
+def age_claim(store, job_id, seconds):
+    from datetime import datetime, timedelta, timezone
+
+    at = (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat()
+    store._mutate(lambda value: value["claims"][job_id].__setitem__("at", at))
+
+
+def orphaned_run(seconds_old):
+    s, run, auth, sessions, cookie, actor, state, model, worker = worker_setup()
+    worker.worker_timeout_seconds = 900
+    worker.decision_events = Doorbell()
+    first = s.enqueue_authorized_command(run["id"], "first", "prepare", {}, actor)
+    second = s.enqueue_authorized_command(run["id"], "second", "prepare", {}, actor)
+    third = s.enqueue_authorized_command(run["id"], "third", "prepare", {}, actor)
+    claim = s.claim_command(owner=str(uuid4()), job_id=first["id"])  # the invocation dies here, receipt-less
+    age_claim(s, first["id"], seconds_old)
+    return s, run, actor, worker, (first, second, third), claim
+
+
+def test_the_sweep_ends_a_claim_older_than_the_worker_timeout_plus_margin_and_drains_the_run(monkeypatch, capsys):
+    monkeypatch.setattr("decision_flywheel.s3_console_storage.STUCK_HEAD_MINUTES", 10)
+    s, run, actor, worker, (first, second, third), claim = orphaned_run(900 + 61)
+    assert asyncio.run(worker.sweep(actor.account_id)) == ["completed"]
+    jobs = {j["id"]: j for j in s.jobs(run["id"])}
+    assert [jobs[j["id"]]["status"] for j in (first, second, third)] == ["failed", "completed", "completed"]
+    result = jobs[first["id"]]["result"]
+    assert result["refusal"]["code"] == "source_refused" and "without writing a receipt" in result["refusal"]["message"]
+    audit = result["claimEnded"]
+    assert (audit["priorOwner"], audit["priorFence"], audit["endedBy"]) == (claim["claim_owner"], claim["claim_fence"], "sweep")
+    assert audit["ageSeconds"] >= 961 and audit["lifetimeSeconds"] == 900
+    assert (first["id"], "failed") in worker.decision_events.rung
+    assert '"event":"job_claim_ended"' in capsys.readouterr().out
+    # The dead invocation's late receipt is refused: its fence moved and the job is no longer running.
+    with pytest.raises(ValueError):
+        s.finish_command(first["id"], "completed", {}, owner=claim["claim_owner"], fence=claim["claim_fence"])
+
+
+def test_the_sweep_leaves_a_claim_younger_than_the_worker_timeout_plus_margin_alone():
+    s, run, actor, worker, (first, second, third), claim = orphaned_run(900 + 30)
+    assert asyncio.run(worker.sweep(actor.account_id)) == []
+    assert [j["status"] for j in reversed(s.jobs(run["id"]))] == ["running", "pending", "pending"]
+    assert worker.decision_events.rung == []
+
+
+def test_the_sweep_without_a_worker_timeout_never_ends_a_claim():
+    s, run, actor, worker, (first, second, third), claim = orphaned_run(10_000)
+    worker.worker_timeout_seconds = None
+    assert asyncio.run(worker.sweep(actor.account_id)) == []
+    assert s.jobs(run["id"])[-1]["status"] == "running"
+
+
+def test_ending_a_dead_claim_is_refused_for_a_mismatched_fence_or_owner_and_a_young_claim_is_left_alone():
+    s, run, actor, worker, (first, second, third), claim = orphaned_run(2000)
+    ended = dict(lifetime=900, message="ended")
+    with pytest.raises(ValueError, match="owner and fence"):
+        s.end_dead_claim(first["id"], owner=claim["claim_owner"], fence=claim["claim_fence"] + 1, **ended)
+    with pytest.raises(ValueError, match="owner and fence"):
+        s.end_dead_claim(first["id"], owner=str(uuid4()), fence=claim["claim_fence"], **ended)
+    assert (
+        s.end_dead_claim(first["id"], owner=claim["claim_owner"], fence=claim["claim_fence"], lifetime=3000, message="x") is None
+    )
+    assert s.jobs(run["id"])[-1]["status"] == "running"
+    assert s.end_dead_claim(first["id"], owner=claim["claim_owner"], fence=claim["claim_fence"], **ended)["ageSeconds"] >= 2000
+    # Ending it twice changes nothing.
+    assert s.end_dead_claim(first["id"], owner=claim["claim_owner"], fence=claim["claim_fence"], **ended) is None
