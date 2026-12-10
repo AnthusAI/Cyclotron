@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "event_id": "fd82279e-f661-473b-8e3d-5ed094f48cef",
+  "issue_id": "decision-flywheel-7c72fe51-c126-41c7-8584-756580a8145c",
+  "event_type": "state_transition",
+  "occurred_at": "2026-12-10T15:12:36.213Z",
+  "actor_id": "home",
+  "payload": {
+    "from_status": "open",
+    "to_status": "in_progress"
+  }
+}

@@ -44,7 +44,10 @@ from .storage_payloads import PayloadRef
 
 STORAGE_FAILED = "storage failed while recording this decision, so none was returned; send the item again"
 ADOPTION_FAILED = "the iteration could not be adopted, so the live versions did not change"
-PROVIDER_FAILED = "the decision model call failed, so no decision was returned; it needs an operator retry"
+# A decision whose provider call failed is tried again when the same item is sent again, up to this many
+# attempts in all. A success is kept and never paid for twice; the limit stops an item that always fails.
+FAILED_DECISION_ATTEMPTS = 3
+PROVIDER_FAILED = "the decision model call failed, so no decision was returned; send the item again to retry it"
 ENGINE_BUSY = (
     "another worker still owns this decision engine and did not let go before this decision ran out of time; "
     "no provider call was made, so send the item again"
@@ -568,13 +571,14 @@ class PublicationCommandRuntime:
                     ) from None
                 except RuntimeError as exc:
                     if "explicit retry required" in str(exc):
-                        # Raised while reserving the shared request, before any dispatch: an earlier attempt at
-                        # this exact decision failed and only an operator may retry it. A terminal receipt keeps
+                        # Raised while reserving the shared request, before any dispatch: this exact decision has
+                        # failed FAILED_DECISION_ATTEMPTS times, or an attempt was interrupted after a provider call
+                        # may have been made, and only an operator may retry it. A terminal receipt keeps
                         # the run free; leaving the job running would block every other item.
                         raise CommandRefused(
                             "source_refused",
-                            "an earlier attempt at this exact decision failed and needs an operator retry; "
-                            "no provider call was made",
+                            f"this exact decision failed {FAILED_DECISION_ATTEMPTS} times or was interrupted, and needs "
+                            "an operator retry; no provider call was made",
                         ) from None
                     raise
                 if shared:
@@ -612,6 +616,7 @@ class PublicationCommandRuntime:
                 ),
                 seed_rubrics=rubrics,
                 max_requests=None,
+                failed_decision_attempts=FAILED_DECISION_ATTEMPTS,
             )
             return SimpleNamespace(engine=engine, model=bound, close=engine.close)
 

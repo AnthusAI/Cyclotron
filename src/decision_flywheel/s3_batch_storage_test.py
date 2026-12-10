@@ -1105,3 +1105,39 @@ def test_only_a_failed_request_can_be_retried_and_the_retry_keeps_its_audit_and_
     assert s.requests() == 3
     with pytest.raises(BatchConflict):
         s.authorize_retry(other, {"reason": "never asked"})
+
+
+def test_a_failed_request_is_tried_again_up_to_its_attempt_limit_and_then_needs_an_operator():
+    s = store()
+    for attempt in (1, 2, 3):
+        owner = str(uuid4())
+        row = s.reserve("a" * 64, None, owner, claim=True, failed_attempts=3)
+        assert row.generation == attempt and row.status == "pending"
+        s.settle("a" * 64, owner, "failed")
+    with pytest.raises(RuntimeError, match="explicit retry required"):
+        s.reserve("a" * 64, None, str(uuid4()), claim=True, failed_attempts=3)
+    assert s.requests() == 3
+
+
+def test_an_automatic_retry_never_repeats_a_completed_or_interrupted_request():
+    s = store()
+    done, cut = str(uuid4()), str(uuid4())
+    s.reserve("a" * 64, None, done, claim=True)
+    s.settle("a" * 64, done, "complete", '{"answer":1}')
+    assert s.reserve("a" * 64, None, str(uuid4()), claim=True, failed_attempts=3).payload == '{"answer":1}'
+    s.reserve("b" * 64, None, cut, claim=True)
+    s.settle("b" * 64, cut, "interrupted")
+    with pytest.raises(RuntimeError, match="explicit retry required"):
+        s.reserve("b" * 64, None, str(uuid4()), claim=True, failed_attempts=3)
+    assert s.requests() == 2
+
+
+def test_without_an_attempt_limit_a_failed_request_still_needs_an_explicit_retry():
+    s = store()
+    owner = str(uuid4())
+    s.reserve("a" * 64, None, owner, claim=True)
+    s.settle("a" * 64, owner, "failed")
+    with pytest.raises(RuntimeError, match="explicit retry required"):
+        s.reserve("a" * 64, None, str(uuid4()), claim=True)
+    with pytest.raises(ValueError):
+        s.reserve("a" * 64, None, str(uuid4()), claim=True, failed_attempts=0)

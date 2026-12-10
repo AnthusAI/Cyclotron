@@ -155,6 +155,7 @@ class Cyclotron:
         learning: str = "inline",
         max_superseded_passes: int = 3,
         storage=None,
+        failed_decision_attempts: int | None = None,
     ):
         if not isinstance(definition, CyclotronDefinition):
             raise ValueError("definition must be a CyclotronDefinition")
@@ -188,6 +189,11 @@ class Cyclotron:
         # After this many superseded passes in a row, an output's next pass keeps the store lock through
         # its provider calls, so it cannot be superseded again.
         self.max_superseded_passes = max_superseded_passes
+        # A decision whose shared request failed is tried again, up to this many attempts in all, when the same
+        # item is sent again; None keeps every failed request until an operator retries it.
+        if failed_decision_attempts is not None and (type(failed_decision_attempts) is not int or failed_decision_attempts < 1):
+            raise ValueError("failed_decision_attempts must be a positive integer or None")
+        self.failed_decision_attempts = failed_decision_attempts
         self.definition, self.optimizer, self.program = definition, optimizer, review_program
         self.observer = observer or (lambda event: None)
         self.storage = storage
@@ -267,6 +273,7 @@ class Cyclotron:
             share_supporting_questions=seeds.sharing(created=saved is None),
             storage=self.storage.batch_storage if self.storage is not None else None,
         )
+        self.shared.failed_attempts = self.failed_decision_attempts
         # None is reserved for explicitly uncapped shared workloads (hosted
         # publication runs); bounded offline callers retain per-open limits.
         self.shared.max_requests = (

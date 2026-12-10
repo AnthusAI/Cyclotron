@@ -22,12 +22,15 @@ scenarios("features/decision_receipts.feature")
 
 identity = account_sessions_test.identity
 LIFETIME = 900
+FLOOR = 0.5  # the provider's least time in these specs, so a near-deadline decision still starts
+START = WRAP_UP_SECONDS + PROVIDER_SETTLE_SECONDS + FLOOR  # what must remain for a decision to be claimed
 
 
 @pytest.fixture
 def lab(identity, monkeypatch):
     (bff, worker, model, store, config, account, *_, sent, targets, app), wrapped = fixture(identity, monkeypatch)
     worker.config = replace(worker.config, worker_timeout_seconds=LIFETIME)
+    monkeypatch.setattr(hosted_command_worker, "PROVIDER_FLOOR_SECONDS", FLOOR)
     return SimpleNamespace(
         worker=worker,
         model=model,
@@ -125,7 +128,7 @@ def one_waiting(lab):
 @when("its decision blocks the worker until its time is nearly gone")
 def blocks(lab, capsys):
     real = lab.model.classify_many
-    lab.monkeypatch.setattr(hosted_command_worker, "WATCHDOG_SECONDS", WRAP_UP_SECONDS + PROVIDER_SETTLE_SECONDS + 0.2)
+    lab.monkeypatch.setattr(hosted_command_worker, "WATCHDOG_SECONDS", START + 0.2)
     lab.seen = {}
 
     async def blocking(*args, **kwargs):
@@ -135,7 +138,7 @@ def blocks(lab, capsys):
         raise RuntimeError("never answers")
 
     lab.model.classify_many = blocking
-    limit = WRAP_UP_SECONDS + PROVIDER_SETTLE_SECONDS + 0.4
+    limit = START + 0.4
     lab.outcomes.append(run(lab, lambda: lab.worker.worker().process(lab.message, ending_in(limit))))
     lab.log = capsys.readouterr().out
 
@@ -224,7 +227,7 @@ def live_owner(lab):
 
 @when("the next decision is processed with little time left")
 def little_time(lab):
-    remaining = ending_in(WRAP_UP_SECONDS + PROVIDER_SETTLE_SECONDS + 0.3)
+    remaining = ending_in(START + 0.3)
     lab.outcomes.append(run(lab, lambda: _decide(lab, "hn-2", remaining)))
     lab.receipt = run(lab, lambda: receipt(lab, lab.jobs[-1]))
 
@@ -288,7 +291,7 @@ def never_answers(lab):
 @when("a decision is processed with little time left")
 def near_deadline(lab):
     lab.started = time.monotonic()
-    remaining = ending_in(WRAP_UP_SECONDS + PROVIDER_SETTLE_SECONDS + 0.3)
+    remaining = ending_in(START + 0.3)
     lab.outcomes.append(run(lab, lambda: _decide(lab, "hn-1", remaining)))
     lab.elapsed = time.monotonic() - lab.started
 
@@ -299,11 +302,89 @@ def provider_failed(lab):
     assert lab.elapsed < PROVIDER_SETTLE_SECONDS
 
 
-@then("the same item sent again is refused without a second provider call")
-def not_paid_twice(lab):
+@then("the same item sent again is tried again with a second provider call")
+def tried_again(lab):
     counting = len(lab.dispatched)
-    outcome = run(lab, lambda: _decide(lab, "hn-1", ending_in(LIFETIME), "req-hn-1-again"))
-    assert outcome["status"] == "failed" and len(lab.dispatched) == counting
+    outcome = run(lab, lambda: _decide(lab, "hn-1", ending_in(START + 0.3), "req-hn-1-again"))
+    assert len(lab.dispatched) == counting + 1  # the failed attempt is not a cached answer
+    assert outcome == {"status": "failed", "jobId": lab.jobs[-1], "code": "provider_failed"}  # this provider never answers
+
+
+# A decision without time for its provider call --------------------------------------------------------------------
+
+
+@when("the worker has only its wrap-up and settle time left, and less than the provider's own limit")
+def too_little_time(lab):
+    remaining = ending_in(WRAP_UP_SECONDS + PROVIDER_SETTLE_SECONDS + FLOOR / 2)
+    lab.outcomes.append(run(lab, lambda: lab.worker.worker().process(lab.message, remaining)))
+
+
+@then("the decision is left queued and unclaimed for a fresh worker")
+def left_queued(lab):
+    assert lab.outcomes[-1] == {"status": "queued", "jobId": lab.jobs[0]}
+    assert status(lab, lab.jobs[0]) == "pending"
+
+
+@then("no provider call is made")
+def no_provider_call(lab):
+    assert lab.dispatched == []
+
+
+# A decision that keeps failing ------------------------------------------------------------------------------------
+
+
+@given("a standing run whose provider always fails")
+def always_fails(lab):
+    async def failing(*args, **kwargs):
+        lab.dispatched.append(1)
+        raise RuntimeError("provider unavailable")
+
+    lab.model.classify_many = failing
+
+
+@when("the same item is sent again after each failure, under a new request id each time")
+def send_four_times(lab):
+    for attempt in range(4):
+        lab.outcomes.append(run(lab, lambda: _decide(lab, "hn-1", ending_in(LIFETIME), f"req-hn-1-{attempt}")))
+        lab.dispatched_after = [*getattr(lab, "dispatched_after", []), len(lab.dispatched)]
+    lab.receipt = run(lab, lambda: receipt(lab, lab.jobs[-1]))
+
+
+@then("each of the first three attempts makes one provider call and ends with the provider's failed receipt")
+def three_attempts(lab):
+    from decision_flywheel.hosted_publications import FAILED_DECISION_ATTEMPTS
+
+    assert FAILED_DECISION_ATTEMPTS == 3
+    assert lab.dispatched_after[:3] == [1, 2, 3]
+    assert [o["code"] for o in lab.outcomes[:3]] == ["provider_failed"] * 3
+
+
+@then("the fourth is refused without a provider call, saying it needs an operator retry")
+def fourth_refused(lab):
+    assert lab.dispatched_after[3] == 3
+    assert lab.outcomes[3] == {"status": "failed", "jobId": lab.jobs[3], "code": "source_refused"}
+    assert lab.receipt.status_code == 409 and "needs an operator retry" in lab.receipt.json()["message"]
+
+
+# A completed decision -------------------------------------------------------------------------------------------
+
+
+@given("a standing run with an item that was decided")
+def decided_once(lab):
+    counting_model(lab)
+    first = run(lab, lambda: _decide(lab, "hn-1"))
+    assert first["status"] == "completed" and len(lab.dispatched) == 1
+
+
+@when("the same item is sent again under a new request id")
+def same_item_again(lab):
+    lab.outcomes.append(run(lab, lambda: _decide(lab, "hn-1", ending_in(LIFETIME), "req-hn-1-again")))
+
+
+@then("the decision completes without a second provider call")
+def not_paid_twice(lab):
+    assert lab.outcomes[-1] == {"status": "completed", "jobId": lab.jobs[-1]}
+    assert len(lab.dispatched) == 1
 
 
 # An error after the claim ------------------------------------------------------------------------------------------

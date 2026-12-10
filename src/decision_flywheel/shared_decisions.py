@@ -38,6 +38,8 @@ class SharedDecisions:
         # Off for stores created before sharing existed: their requests never change.
         self.share_supporting_questions = bool(share_supporting_questions)
         self.storage = storage if storage is not None else SQLiteBatchStorage(path)
+        # How many attempts a request whose attempt failed gets without an explicit retry; None needs one every time.
+        self.failed_attempts = None
         # Compatibility for existing local snapshot/export callers only. The
         # shared-request consumer itself never issues SQL through this handle.
         self.db = getattr(self.storage, "db", None)
@@ -116,7 +118,13 @@ class SharedDecisions:
         # Reserve and take the dispatch claim in one commit; the claim below confirms it without a write.
         try:
             row = self.storage.reserve(
-                fingerprint, self.max_requests, owner, policy=options.policy, retry_failed=options.retry_failed, claim=True
+                fingerprint,
+                self.max_requests,
+                owner,
+                policy=options.policy,
+                retry_failed=options.retry_failed,
+                claim=True,
+                failed_attempts=self.failed_attempts,
             )
         except StorageUncertain as error:
             raise ReservationUncertain("the reservation for this shared decision could not be written") from error

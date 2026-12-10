@@ -317,3 +317,15 @@ def test_reserving_with_the_claim_takes_it_once_and_exports_like_a_separate_clai
     assert together.export() == apart.export()
     together.close()
     apart.close()
+
+
+def test_a_failed_request_is_tried_again_up_to_its_attempt_limit_in_the_local_ledger_too(tmp_path):
+    store = SQLiteBatchStorage(tmp_path / "shared.sqlite")
+    for attempt in (1, 2):
+        owner = str(uuid4())
+        assert store.reserve("a" * 64, None, owner, claim=True, failed_attempts=2).generation == attempt
+        store.settle("a" * 64, owner, "failed")
+    with pytest.raises(RuntimeError, match="explicit retry required"):
+        store.reserve("a" * 64, None, str(uuid4()), claim=True, failed_attempts=2)
+    assert store.requests() == 2
+    store.close()
