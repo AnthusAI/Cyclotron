@@ -33,7 +33,24 @@ Feature: A decision always ends, so a standing run's queue never wedges
     Given a standing run whose provider never answers
     When a decision is processed with little time left
     Then the decision ends with the provider's failed receipt before its deadline
-    And the same item sent again is refused without a second provider call
+    And the same item sent again is tried again with a second provider call
+
+  Scenario: A decision is not started without time for its provider call
+    Given a standing run with an item waiting to be decided
+    When the worker has only its wrap-up and settle time left, and less than the provider's own limit
+    Then the decision is left queued and unclaimed for a fresh worker
+    And no provider call is made
+
+  Scenario: A decision that keeps failing is tried again a bounded number of times
+    Given a standing run whose provider always fails
+    When the same item is sent again after each failure, under a new request id each time
+    Then each of the first three attempts makes one provider call and ends with the provider's failed receipt
+    And the fourth is refused without a provider call, saying it needs an operator retry
+
+  Scenario: A completed decision is never paid for twice
+    Given a standing run with an item that was decided
+    When the same item is sent again under a new request id
+    Then the decision completes without a second provider call
 
   Scenario: An error after the worker claims a decision still ends it with a failed receipt and the queue moves on
     Given a standing run where the worker hits an error right after claiming a decision

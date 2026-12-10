@@ -50,11 +50,30 @@ class BatchRecord:
     claimed: bool = False
 
 
+def valid_failed_attempts(value):
+    return value is None or (type(value) is int and value >= 1)
+
+
+def failed_may_repeat(status, generation, failed_attempts):
+    """A failed attempt ended before any answer was kept, so the request may run again, up to ``failed_attempts``
+    attempts in all. The limit stops an item that fails every time from paying forever; an interrupted request
+    (a provider call may have been made) still needs an operator."""
+    return status == "failed" and failed_attempts is not None and generation < failed_attempts
+
+
 class BatchStorage(Protocol):
     def get(self, fingerprint: str, *, payload: bool = True) -> BatchRecord | None: ...
     def requests(self) -> int: ...
     def reserve(
-        self, fingerprint: str, maximum: int | None, owner: str, *, policy="reuse", retry_failed=False, claim=False
+        self,
+        fingerprint: str,
+        maximum: int | None,
+        owner: str,
+        *,
+        policy="reuse",
+        retry_failed=False,
+        claim=False,
+        failed_attempts: int | None = None,
     ) -> BatchRecord: ...
     def claim(self, fingerprint: str, owner: str) -> bool: ...
     def settle(self, fingerprint: str, owner: str, status: str, payload: str | None = None) -> BatchRecord: ...
@@ -236,13 +255,16 @@ class SQLiteBatchStorage:
         with self.lock:
             return self.db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
 
-    def reserve(self, fingerprint, maximum, owner, *, policy="reuse", retry_failed=False, claim=False):
-        """Reserve one paid attempt. ``claim=True`` also takes the dispatch claim in the same transaction."""
+    def reserve(self, fingerprint, maximum, owner, *, policy="reuse", retry_failed=False, claim=False, failed_attempts=None):
+        """Reserve one paid attempt. ``claim=True`` also takes the dispatch claim in the same transaction.
+
+        ``failed_attempts`` retries a failed request automatically, as in ``S3BatchStorage.reserve``."""
         validate_request(fingerprint, owner)
         if (
             (maximum is not None and (type(maximum) is not int or maximum < 0))
             or policy not in ("reuse", "cache_only", "refresh")
             or type(claim) is not bool
+            or not valid_failed_attempts(failed_attempts)
         ):
             raise ValueError("valid request ceiling or None and policy required")
         with self.lock, self.db:
@@ -272,6 +294,7 @@ class SQLiteBatchStorage:
                 and row.status != "complete"
                 and not retry_failed
                 and not (row.status == "interrupted" and row.payload == '{"learning_abandoned":true}')
+                and not failed_may_repeat(row.status, row.generation, failed_attempts)
             ):
                 raise RuntimeError("explicit retry required for interrupted batch")
             if maximum is not None and self.requests() >= maximum:

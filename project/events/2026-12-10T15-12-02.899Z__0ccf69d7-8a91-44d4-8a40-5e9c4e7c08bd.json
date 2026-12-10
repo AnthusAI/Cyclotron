@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "event_id": "0ccf69d7-8a91-44d4-8a40-5e9c4e7c08bd",
+  "issue_id": "decision-flywheel-7c72fe51-c126-41c7-8584-756580a8145c",
+  "event_type": "issue_created",
+  "occurred_at": "2026-12-10T15:12:02.899Z",
+  "actor_id": "home",
+  "payload": {
+    "title": "A failed decision is retried, not cached; a decision starts only with time for its provider call",
+    "description": "",
+    "issue_type": "bug",
+    "status": "open",
+    "priority": 1,
+    "assignee": null,
+    "parent": null,
+    "labels": [],
+    "agent": {
+      "platform": "claude_code",
+      "model": "Claude Opus 5.5",
+      "name": "Cyclotron Failed Decisions"
+    }
+  }
+}

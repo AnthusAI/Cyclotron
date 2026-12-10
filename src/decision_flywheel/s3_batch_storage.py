@@ -56,7 +56,9 @@ from .batch_storage import (
     BatchRecord,
     BatchUncertain,
     StorageScope,
+    failed_may_repeat,
     is_reply_reference,
+    valid_failed_attempts,
     validate_request,
     validate_snapshot,
 )
@@ -858,13 +860,18 @@ class S3BatchStorage:
     def requests(self):
         return self._state(reuse=True).value["attempts"]
 
-    def reserve(self, fingerprint, maximum, owner, *, policy="reuse", retry_failed=False, claim=False):
-        """Reserve one paid attempt. ``claim=True`` also takes the dispatch claim in the same commit."""
+    def reserve(self, fingerprint, maximum, owner, *, policy="reuse", retry_failed=False, claim=False, failed_attempts=None):
+        """Reserve one paid attempt. ``claim=True`` also takes the dispatch claim in the same commit.
+
+        ``failed_attempts``: a request whose latest attempt failed is tried again without an explicit retry while it
+        has made fewer than this many attempts (see ``failed_may_repeat``). None never retries one automatically.
+        """
         validate_request(fingerprint, owner)
         if (
             (maximum is not None and (type(maximum) is not int or maximum < 0))
             or policy not in ("reuse", "cache_only", "refresh")
             or type(claim) is not bool
+            or not valid_failed_attempts(failed_attempts)
         ):
             raise ValueError("valid request ceiling or None and policy required")
 
@@ -888,6 +895,7 @@ class S3BatchStorage:
                 and row["status"] != "complete"
                 and not retry_failed
                 and not (row["status"] == "interrupted" and may_repeat(row["payload"]))
+                and not failed_may_repeat(row["status"], row["generation"], failed_attempts)
             ):
                 raise RuntimeError("explicit retry required for interrupted batch")
             attempts, superseded = view.value["attempts"], view.value["superseded"]

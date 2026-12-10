@@ -1,0 +1,41 @@
+{
+  "id": "decision-flywheel-7c72fe51-c126-41c7-8584-756580a8145c",
+  "title": "A failed decision is retried, not cached; a decision starts only with time for its provider call",
+  "description": "",
+  "type": "bug",
+  "status": "in_progress",
+  "priority": 1,
+  "assignee": null,
+  "creator": null,
+  "parent": null,
+  "labels": [],
+  "dependencies": [],
+  "comments": [
+    {
+      "id": "39ab1d66-5a0a-454c-99c0-0596865047bc",
+      "author": "home",
+      "text": "Cause (logs + catalog, 2026-12-10): (1) Papyrus test posts on 12-10 failed in about 2 s with the refusal 'an earlier attempt at this exact decision failed and needs an operator retry; no provider call was made'. The shared ledger keeps a failed row per request fingerprint, and reserve() raises 'explicit retry required' for any row that is not complete, so every re-send of an item that once failed is refused forever. (2) The original failures: 156 'decision_provider_failed TimeoutError' from 12-05 to 12-08, each about 200 ms after provider_call and just before 'decision_stopped_for_time remainingMs~59500'. The worker claimed a decision whenever more than WRAP_UP (60 s) remained, but set the provider deadline at remaining - 60 - 10 s, so with 60 to 70 s left the deadline had already passed and the call failed at once, settling the ledger row failed.\n\nFeature: A decision always ends, so a standing run's queue never wedges\n  Scenario: A provider call still running near the decision's deadline is stopped and settled failed\n    Then the decision ends with the provider's failed receipt before its deadline\n    And the same item sent again is tried again with a second provider call\n  Scenario: A decision is not started without time for its provider call\n    Given a standing run with an item waiting to be decided\n    When the worker has only its wrap-up and settle time left, and less than the provider's own limit\n    Then the decision is left queued and unclaimed for a fresh worker\n    And no provider call is made\n  Scenario: A decision that keeps failing is tried again a bounded number of times\n    Given a standing run whose provider always fails\n    When the same item is sent again after each failure, under a new request id each time\n    Then each of the first three attempts makes one provider call and ends with the provider's failed receipt\n    And the fourth is refused without a provider call, saying it needs an operator retry\n  Scenario: A completed decision is never paid for twice\n    Given a standing run with an item that was decided\n    When the same item is sent again under a new request id\n    Then the decision completes without a second provider call",
+      "created_at": "2026-12-10T15:12:33.003353Z",
+      "comment_type": "default",
+      "agent": {
+        "platform": "claude_code",
+        "model": "Claude Opus 5.5",
+        "name": "Cyclotron Failed Decisions"
+      }
+    }
+  ],
+  "created_at": "2026-12-10T15:12:02.899725Z",
+  "updated_at": "2026-12-10T15:12:36.213143Z",
+  "closed_at": null,
+  "agent": {
+    "platform": "claude_code",
+    "model": "Claude Opus 5.5",
+    "name": "Cyclotron Failed Decisions"
+  },
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {
+    "project_label": "decision-flywheel",
+    "source": "shared"
+  }
+}

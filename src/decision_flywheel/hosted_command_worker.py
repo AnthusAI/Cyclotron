@@ -32,6 +32,17 @@ WATCHDOG_SECONDS = WRAP_UP_SECONDS / 2
 # failed (a handful of conditional writes) and the decision ends with the provider's failure receipt.
 PROVIDER_SETTLE_SECONDS = 10
 
+# The least time a decision's provider call is given: the decision model's own total limit (JevConfiguration's
+# total_timeout_seconds). A decision is not claimed without this much room beyond its wrap-up and settle time: one
+# started with less had a provider deadline already past, so its call failed at once with no answer.
+PROVIDER_FLOOR_SECONDS = 120
+
+
+def decision_start_seconds():
+    """How much time must remain for a decision to be claimed (read at call time, so a spec can shorten it)."""
+    return WRAP_UP_SECONDS + PROVIDER_SETTLE_SECONDS + PROVIDER_FLOOR_SECONDS
+
+
 AFTER_CLAIM_ERROR = "the worker hit an error after claiming this decision ({kind}); no receipt came from the decision itself"
 ORPHANED = "the worker invocation that claimed this job ended without writing a receipt"
 
@@ -239,11 +250,7 @@ class HostedCommandWorker:
         for the next while nothing it was opened for has changed, and is released when this call ends.
         """
         # An engine owned by another worker is waited on only while this job could still make its provider call.
-        wait_while = (
-            None
-            if remaining is None
-            else (lambda: self._has_time(remaining) and remaining() > WRAP_UP_SECONDS + PROVIDER_SETTLE_SECONDS)
-        )
+        wait_while = None if remaining is None else (lambda: self._has_time(remaining) and remaining() > decision_start_seconds())
         engines = HeldEngine(wait_while=wait_while)
         try:
             started = self.clock()
@@ -345,8 +352,11 @@ class HostedCommandWorker:
         # This is a read of queue order only, so it needs no authority.
         if job["status"] == "pending" and not (await asyncio.to_thread(store.queue_state, job["id"]))["ready"]:
             return {"status": "queued", "jobId": job["id"]}
-        if job["status"] == "pending" and remaining is not None and remaining() <= WRAP_UP_SECONDS:
-            return {"status": "queued", "jobId": job["id"]}  # Unclaimed: the sweep starts it with a fresh invocation.
+        if job["status"] == "pending" and remaining is not None:
+            # A decision needs room for its provider call too; anything else only for its wrap-up.
+            needed = decision_start_seconds() if is_decision(job["kind"]) else WRAP_UP_SECONDS
+            if remaining() <= needed:
+                return {"status": "queued", "jobId": job["id"]}  # Unclaimed: the sweep starts it with a fresh invocation.
         guard = self.authorization.guard(actor)
         await guard()
         if self.command_policy is not None:
