@@ -1911,19 +1911,26 @@ class S3ConsoleStorage:
             raise ValueError("trusted run-bound queued actor required")
         # Host captures/proves the actor before this transaction. Worker must
         # verify it again; neither a queue delivery nor this record is a lease.
-        with self.transaction():
-            value = self._tx.get()
-            accepted = value["cold"]["rowids"]["web_jobs"]
-            job = self.command(run_id, request_id, kind, payload)
-            previous = self._job_entry(value, job["id"])["actor"]
-            if value["cold"]["rowids"]["web_jobs"] == accepted and previous is None:
-                raise ValueError("legacy command has no actor; cannot adopt it")
-            provenance = asdict(actor)
-            if previous is not None and previous != provenance:
-                raise ValueError("command already bound to another actor")
-            if previous is None:
-                value["actors"][job["id"]] = provenance
-        return job
+        # A lost write means another writer (a worker finishing a job, another caller queueing one) moved the catalog
+        # head first: the whole transaction is read and applied again on the new head, like every other catalog write,
+        # instead of refusing the caller with a 409. The request id keeps a repeat idempotent.
+        for _ in conflict_attempts():
+            try:
+                with self.transaction():
+                    value = self._tx.get()
+                    accepted = value["cold"]["rowids"]["web_jobs"]
+                    job = self.command(run_id, request_id, kind, payload)
+                    previous = self._job_entry(value, job["id"])["actor"]
+                    if value["cold"]["rowids"]["web_jobs"] == accepted and previous is None:
+                        raise ValueError("legacy command has no actor; cannot adopt it")
+                    provenance = asdict(actor)
+                    if previous is not None and previous != provenance:
+                        raise ValueError("command already bound to another actor")
+                    if previous is None:
+                        value["actors"][job["id"]] = provenance
+                return job
+            except StorageConflict:
+                continue
 
     def command_envelope(self, job_id):
         value = self._read()
