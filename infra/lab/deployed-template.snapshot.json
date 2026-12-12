@@ -312,7 +312,7 @@
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-682849160744-us-east-1",
-          "S3Key": "cyclotron-console/backend/be434c554ff53e3c943c315e8017334de65cd9f8272cbcdfb7ef73e0ddc7ba90"
+          "S3Key": "cyclotron-console/backend/0266f3f575cdf938f5159b683b272bb9da2c5a2533c21109e086b854c75ec6df"
         },
         "Environment": {
           "Variables": {
@@ -1229,7 +1229,7 @@
               },
               {
                 "Name": "CYCLOTRON_PACKAGE_KEY",
-                "Value": "cyclotron-console/backend/be434c554ff53e3c943c315e8017334de65cd9f8272cbcdfb7ef73e0ddc7ba90"
+                "Value": "cyclotron-console/backend/0266f3f575cdf938f5159b683b272bb9da2c5a2533c21109e086b854c75ec6df"
               },
               {
                 "Name": "CYCLOTRON_RETRAIN_ROLE_ARN",
@@ -1435,7 +1435,7 @@
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-682849160744-us-east-1",
-          "S3Key": "cyclotron-console/backend/be434c554ff53e3c943c315e8017334de65cd9f8272cbcdfb7ef73e0ddc7ba90"
+          "S3Key": "cyclotron-console/backend/0266f3f575cdf938f5159b683b272bb9da2c5a2533c21109e086b854c75ec6df"
         },
         "Environment": {
           "Variables": {
