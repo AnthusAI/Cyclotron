@@ -71,3 +71,19 @@ def test_an_async_client_is_awaited_under_the_same_ceiling_as_the_sync_client():
 def test_without_an_async_client_the_transport_stays_synchronous():
     transport = OpenAIOptimizer(None, model="fake", max_calls=1)
     assert not hasattr(transport, "acomplete")
+
+
+def test_a_failed_request_logs_its_kind_but_never_its_message(capsys):
+    class Rejected(Exception):
+        status_code = 401
+        code = "expired_secret_key"
+
+    def create(**kwargs):
+        raise Rejected("Incorrect API key provided: sk-secret-value")
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    with pytest.raises(Rejected):
+        OpenAIOptimizer(client, model="fake")([])
+    logged = capsys.readouterr().out
+    assert '"type": "Rejected"' in logged and '"status": 401' in logged and "expired_secret_key" in logged
+    assert "sk-secret-value" not in logged

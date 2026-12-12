@@ -2,7 +2,26 @@
 
 from __future__ import annotations
 
+import json
+
 from ..optimizer_agent import OptimizerReply
+
+
+def note_failure(error):
+    """Say which kind of failure ended a request, in the task's log. The optimizer agent hides the error itself, and
+    a Fargate task's own store is gone when it stops, so without this a rejected key looks like any other failure.
+    Only the class, HTTP status and the provider's short error code are written: never the message or the key."""
+    print(
+        json.dumps(
+            {
+                "event": "optimizer_request_failed",
+                "type": type(error).__name__,
+                "status": getattr(error, "status_code", None),
+                "code": getattr(error, "code", None),
+            }
+        ),
+        flush=True,
+    )
 
 
 class OpenAIOptimizer:
@@ -38,17 +57,25 @@ class OpenAIOptimizer:
 
     def __call__(self, messages):
         self._reserve()
-        response = self.client.chat.completions.create(
-            model=self.model, messages=messages, response_format={"type": "json_object"}, store=False
-        )
+        try:
+            response = self.client.chat.completions.create(
+                model=self.model, messages=messages, response_format={"type": "json_object"}, store=False
+            )
+        except Exception as error:
+            note_failure(error)
+            raise
         return self._reply(response)
 
     async def _acomplete(self, messages):
         """The same request through the async client; one ceiling covers both forms."""
         self._reserve()
-        response = await self.async_client.chat.completions.create(
-            model=self.model, messages=messages, response_format={"type": "json_object"}, store=False
-        )
+        try:
+            response = await self.async_client.chat.completions.create(
+                model=self.model, messages=messages, response_format={"type": "json_object"}, store=False
+            )
+        except Exception as error:
+            note_failure(error)
+            raise
         return self._reply(response)
 
     @staticmethod
