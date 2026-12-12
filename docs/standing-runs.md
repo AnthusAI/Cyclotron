@@ -209,7 +209,7 @@ A standing run retrains itself in the cloud, from nothing but its editors' votes
 
 **Going live.** The task stores the iteration, content-addressed, and queues one data-only job in the run's own queue (`iteration_transfer.py`). The worker adopts it with no model call: the record carries each fitted version and the answers it was fitted on. It takes its place in FIFO order and is refused if another iteration was adopted first; one that cannot finish ends with a failed receipt and the live versions unchanged, so it never holds the queue. A voted item that became an example can still be decided: the context leaves a target out of its own examples. Reading `retraining-<run>` in the optimizer domain shows the state: votes, requirement, current iteration and each round's report.
 
-**Failure.** A task that dies leaves the live store untouched. The next check starts another, spaced further apart after each failure (15 minutes, doubling). A hung model call fails the task after two minutes.
+**Failure.** A task that dies leaves the live store untouched. The next check starts another, spaced further apart after each failure (15 minutes, doubling, never more than a day, so a fix that has been released is picked up within a day instead of waiting out the doubling). A hung model call fails the task after two minutes.
 
 ## Machine access (service principals)
 

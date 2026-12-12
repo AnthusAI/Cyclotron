@@ -32,6 +32,7 @@ OPTIMIZER_MODEL = "gpt-6-luna"
 MODEL_CALL_SECONDS = 120
 OPTIMIZER_CALL_SECONDS = 300
 RETRY_AFTER_SECONDS = 900
+MAX_RETRY_AFTER_SECONDS = 86400  # A failing task is tried again at least daily, so a fix that lands is picked up within a day.
 LOOKUP_SECONDS = 600  # Of a check's 900. The next check carries on from where this one stopped.
 LOOKUP_SAVE_EVERY = 500
 FEEDBACK = "publication-machine-feedback"
@@ -221,10 +222,13 @@ def settle_adoption(store, state, now):
 
 
 def may_start(state, now):
-    """One task at a time, with nothing awaiting adoption, and a failed task's retry spaced further apart each time."""
+    """One task at a time, with nothing awaiting adoption, and a failed task's retry spaced further apart each time, up to a day.
+
+    Without the day, eleven failures (the cause fixed in a later release) put the next try three weeks out and the run never retrained."""
     if state["pending"] is not None:
         return False
-    return state["started"] is None or now >= state["started"] + RETRY_AFTER_SECONDS * 2 ** state["failures"]
+    wait = min(RETRY_AFTER_SECONDS * 2 ** min(state["failures"], 32), MAX_RETRY_AFTER_SECONDS)
+    return state["started"] is None or now >= state["started"] + wait
 
 
 def check_run(runtime, target, ecs, settings, *, now=None, deadline=None):
