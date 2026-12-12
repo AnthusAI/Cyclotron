@@ -30,8 +30,13 @@ class ClassifierConfig:
     tasks: tuple[DecisionTask, ...] = ()
     dynamic_elements: tuple[str, ...] = ()
     parent_fingerprint: str | None = None
+    # The item field this classifier alone reads as its own context (a publication's clusters of accepted References and published Stories). Not part of a
+    # stored configuration: a trusted binding supplies it for the one request (shared_decisions.contextual). It joins the fingerprint only when set.
+    context_field: str | None = None
 
     def __post_init__(self):
+        if self.context_field is not None and (not isinstance(self.context_field, str) or not self.context_field.strip()):
+            raise ValueError("context_field must be a non-empty string or None")
         if not isinstance(self.rubric, str):
             raise ValueError("rubric must be a string")
         if not isinstance(self.task, DecisionTask):
@@ -52,7 +57,10 @@ class ClassifierConfig:
 
     @property
     def fingerprint(self):
-        encoded = json.dumps(asdict(self), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        content = asdict(self)
+        if content["context_field"] is None:
+            del content["context_field"]   # a configuration without context keeps the fingerprint it always had
+        encoded = json.dumps(content, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         return hashlib.sha256(encoded.encode()).hexdigest()
 
     def briefing_state(self) -> dict:
@@ -89,7 +97,7 @@ class ClassifierConfig:
                 built.append(DecisionTask(raw["name"], raw["labels"], raw["instructions"], self.task.input_field))
             tasks = tuple(built)
         return ClassifierConfig(
-            self.task, proposal.get("rubric", self.rubric), tuple(examples), tasks, tuple(dynamic), self.fingerprint
+            self.task, proposal.get("rubric", self.rubric), tuple(examples), tasks, tuple(dynamic), self.fingerprint, self.context_field
         )
 
     def _pool(self, training: Sequence[LabeledItem]) -> dict[str, LabeledItem]:
@@ -127,6 +135,8 @@ class ClassifierConfig:
 
     def state(self, target_values: Mapping[str, object], examples: Sequence[dict], *, now: datetime | None = None) -> dict:
         state = {"target": dict(target_values), "rubric": self.rubric, "examples": list(examples)}
+        if self.context_field is not None and isinstance(target_values.get(self.context_field), str) and target_values[self.context_field].strip():
+            state["context"] = target_values[self.context_field]
         if "current_datetime" in self.dynamic_elements:
             if now is None or now.tzinfo is None or now.utcoffset() is None:
                 raise ValueError("current_datetime requires an explicit timezone-aware instant")

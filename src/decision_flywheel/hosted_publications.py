@@ -129,7 +129,7 @@ def targets_from_environment(environment):
                 if (
                     not isinstance(row, dict)
                     or not {key, "outputs", "revision"} <= set(row)
-                    or set(row) - {key, "outputs", "revision", "priming"}
+                    or set(row) - {key, "outputs", "revision", "priming", "contextField"}
                     or not isinstance(row["outputs"], list)
                 ):
                     raise ValueError()
@@ -147,6 +147,7 @@ def targets_from_environment(environment):
                         tuple(row["outputs"]),
                         row["revision"],
                         priming["listId"] if priming else None,
+                        row.get("contextField"),
                     )
                 )
             result.append(
@@ -617,6 +618,7 @@ class PublicationCommandRuntime:
                 seed_rubrics=rubrics,
                 max_requests=None,
                 failed_decision_attempts=FAILED_DECISION_ATTEMPTS,
+                context_fields={output: b.context_field for b in target.bindings if b.context_field for output in b.outputs},
             )
             return SimpleNamespace(engine=engine, model=bound, close=engine.close)
 

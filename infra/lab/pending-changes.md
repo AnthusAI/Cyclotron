@@ -8,7 +8,7 @@ Reviewed, committed, not yet deployed. `scripts/dev/check_lab_template.sh` and
 snapshot (`aws cloudformation get-template --template-stage Original`), empty
 `operations`, and empty this list.
 
-No pending changes.
+No pending template changes. Code plus a `StandingRuns` parameter change are pending for PPY-2a8d9a: per-binding `contextField` (docs/standing-runs.md). It needs no template operation; the deploy is the code package and a `StandingRuns` value with each context-reading binding's `contextField` added and its `revision` moved, in one change set.
 
 Previously: a decision can no longer wedge its run, and retraining reads OpenAI's own key (lab code 0e778c9, package sha256 `2f99ef425c37243efea1feeeca9f4c6d474d828598f72fcb70100837b85f809a`), deployed on 2026-12-05 with change set `receipts-0e778c9` at about 13:33Z. The worker writes a failed receipt from a watchdog thread before its limit and takes over an engine root whose owner outlived any invocation; it learns its lifetime from the new `CYCLOTRON_WORKER_TIMEOUT_SECONDS` (`'900'`, equal to its `Timeout`). The stuck-run alarm went live: `StuckRunTopic` (SNS, no subscription in the stack), `StuckRunAlarm` on `Cyclotron/Lab` `StuckRunMinutes` above 20 for 2 one-minute periods or missing, and the `StuckRunTopicArn` output. One `RetrainingTaskRole` statement was appended: `secretsmanager:GetSecretValue` on `cyclotron/providers/openai-optimizer` only. The snapshot was refreshed.
 

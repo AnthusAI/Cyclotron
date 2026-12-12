@@ -111,6 +111,7 @@ def _restore(raw):
         tuple(DecisionTask(**task) for task in config["tasks"]),
         tuple(config["dynamic_elements"]),
         config["parent_fingerprint"],
+        config.get("context_field"),
     )
     head = raw["head"]
     if head is not None:
