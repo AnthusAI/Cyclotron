@@ -91,3 +91,23 @@ def test_dynamic_time_requires_an_explicit_aware_request_instant():
         config.request(Item("new", {"text": "New"}), POOL)
     request = config.request(Item("new", {"text": "New"}), POOL, now=datetime(2026, 10, 5, tzinfo=timezone.utc))
     assert request["state"]["current_datetime"] == "2026-10-05T00:00:00Z"
+
+
+def test_a_configuration_without_context_keeps_its_fingerprint_and_one_with_context_differs():
+    import hashlib
+    import json
+    from dataclasses import asdict
+
+    task = DecisionTask("decision", ("yes", "no"), "Relevant?")
+    plain = ClassifierConfig(task, rubric="r")
+    stored = {key: value for key, value in asdict(plain).items() if key != "context_field"}   # what every stored configuration was fingerprinted from before the field existed
+    before = hashlib.sha256(json.dumps(stored, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+    assert plain.fingerprint == before
+    assert ClassifierConfig(task, rubric="r", context_field="context_a").fingerprint != before
+
+
+def test_the_context_field_is_state_only_when_the_target_carries_it():
+    task = DecisionTask("decision", ("yes", "no"), "Relevant?")
+    config = ClassifierConfig(task, context_field="context_a")
+    assert config.state({"text": "x", "context_a": "near a cluster"}, [])["context"] == "near a cluster"
+    assert "context" not in config.state({"text": "x"}, [])

@@ -76,9 +76,13 @@ class PublicationBinding:
     revision: str
     # Trusted configuration only: the accepted-example list this publication may prime from.
     priming_list_id: str | None = None
+    # Trusted configuration only: the item field this publication's classifiers alone read as their own context. Adding it moves the binding revision.
+    context_field: str | None = None
 
     def __post_init__(self):
         text(self.publication_id, "publication identity")
+        if self.context_field is not None:
+            text(self.context_field, "context field")
         text(self.revision, "binding revision")
         if self.priming_list_id is not None:
             text(self.priming_list_id, "priming list identity")

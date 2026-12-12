@@ -241,3 +241,14 @@ HTTP APIs cannot carry a resource policy, so a principal in another AWS account 
 ## Provider credential
 
 The worker reads the provider key lazily at first provider use from AWS Secrets Manager secret `cyclotron/providers/openai` in the deployment account and region, as a plaintext string or `{"api_key": "..."}`. The value is cached for the warm container, handed to the Jev adapter as an explicit constructor argument (`JevAdapter.from_environment(api_key=...)`, no environment mutation, no dotenv), and never logged or placed in configuration. A missing, empty or unreadable secret fails the command before any state registration or request reservation with `provider_key_unavailable` (HTTP 503), and nothing is consumed. The worker role holds `secretsmanager:GetSecretValue` on only `arn:aws:secretsmanager:<region>:<account>:secret:cyclotron/providers/openai-??????`; the BFF role has no grant. Create the secret with the default Secrets Manager key (a customer-managed key would additionally need `kms:Decrypt` for the worker). Rotation takes effect on the next cold start.
+
+
+## A binding's own context field (PPY-2a8d9a)
+
+A binding may declare `"contextField": "<item field>"` in `StandingRuns` (for example `"context_<bindingId>"`). The item then carries that field in its `values` beside the common `text`, and only this binding's classifiers read it.
+
+* **Scoped, not shared.** In the one combined request the field leaves the shared `state.target` and appears as `state.classifiers[<id>].context` for the classifiers of that binding; the decision question tells that classifier to treat it as evidence. No other binding's classifier sees it. An item may carry only the context fields of the bindings it is decided for (400 otherwise).
+* **No context, same request.** An item without the field makes exactly the request it made before: same fingerprint, same cache.
+* **Not part of identity.** The field is binding configuration, like the sibling policy: it is not in the classifier configuration or the definition fingerprint, so no store refuses to open and no stored configuration changes.
+* **New binding revision.** Adding `contextField` changes what the binding accepts, so its `revision` moves in `StandingRuns` and the caller's `bindingRevision` moves with it (a caller on the old revision gets 409 `publication binding changed`).
+* **Votes and retraining.** A vote stays valid while the criteria fingerprint (the sha256 of the output's exact `question`) is unchanged; the question is not touched, so every existing vote carries over. Stored items and examples have no context field, so retraining reads the same requests as before. Only decisions made on items that carry context differ.
