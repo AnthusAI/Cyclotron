@@ -145,6 +145,13 @@ def test_a_task_that_keeps_failing_is_retried_further_and_further_apart():
     assert may_start({**state, "failures": 3}, 1000.0 + 900 * 8)
 
 
+def test_a_task_that_failed_many_times_is_still_retried_within_a_day():
+    state = {"pending": None, "started": 1000.0, "failures": 11}  # Doubling alone would wait 21 days.
+    assert not may_start(state, 1000.0 + 86399)
+    assert may_start(state, 1000.0 + 86400)
+    assert may_start({**state, "failures": 10_000}, 1000.0 + 86400)
+
+
 def test_nothing_starts_while_an_adoption_is_waiting():
     assert not may_start({"pending": {"jobId": "x"}, "started": None, "failures": 0}, 1e9)
 
