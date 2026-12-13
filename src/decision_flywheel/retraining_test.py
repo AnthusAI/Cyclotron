@@ -165,9 +165,31 @@ def test_the_optimizer_is_keyed_from_openais_own_secret_never_the_decision_model
             read.append(SecretId)
             return {"SecretString": KEY}
 
-    transport = optimizer_transport(lambda: Secrets())
+    transport = optimizer_transport(lambda: Secrets(), environ={})
     assert read == ["cyclotron/providers/openai-optimizer"]
     assert transport.client.api_key == KEY
+
+
+def test_the_optimizer_can_be_configured_for_workload_identity_and_then_reads_no_secret(monkeypatch):
+    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=lambda **kwargs: SimpleNamespace(**kwargs)))
+    audiences = []
+
+    class Sts:
+        def get_web_identity_token(self, **kwargs):
+            audiences.append(kwargs["Audience"])
+            return {"WebIdentityToken": "a.b.c"}
+
+    def secrets():
+        raise AssertionError("workload identity must not read the stored key")
+
+    environ = {
+        "OPENAI_AUTH_MODE": "workload_identity",
+        "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
+        "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
+    }
+    transport = optimizer_transport(secrets, lambda: Sts(), environ=environ)
+    assert transport.client.workload_identity["provider"]["get_token"]() == "a.b.c"
+    assert audiences == [["https://api.openai.com/v1"]] * 2 and not hasattr(transport.client, "api_key")
 
 
 def test_a_hung_model_call_fails_instead_of_holding_the_task_open():

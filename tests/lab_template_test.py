@@ -11,7 +11,15 @@ check = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(check)
 
 
-REVIEWED_PENDING_PATHS = []
+REVIEWED_PENDING_PATHS = [
+    "/Resources/RetrainingTaskRole/Properties/Policies/0/PolicyDocument/Statement/-",
+    "/Parameters/OpenAIAuthMode",
+    "/Parameters/OpenAIIdentityProviderId",
+    "/Parameters/OpenAIServiceAccountId",
+    "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+    "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+    "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+]
 VERIFIER_ARN = {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cyclotron-lab-verifier"}
 
 
@@ -245,3 +253,29 @@ def test_the_bff_may_read_but_never_write_the_output_runtimes():
                     found.setdefault(name, set()).update(actions)
     assert found["BffRole"] == {"s3:GetObject"}
     assert "s3:PutObject" in found["WorkerRole"]
+
+
+def test_the_retraining_task_may_mint_only_openai_audience_tokens_of_five_minutes_and_reads_the_optimizer_secret():
+    resources = check.load_template()["Resources"]
+    statements = resources["RetrainingTaskRole"]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"]
+    [grant] = [s for s in statements if s["Action"] == "sts:GetWebIdentityToken"]
+    assert grant["Condition"] == {
+        "ForAllValues:StringEquals": {"sts:IdentityTokenAudience": "https://api.openai.com/v1"},
+        "NumericLessThanEquals": {"sts:DurationSeconds": 300},
+    }
+    assert any(
+        "secret:cyclotron/providers/openai-optimizer-" in json.dumps(s["Resource"])
+        for s in statements
+        if s["Action"] == "secretsmanager:GetSecretValue"
+    )
+    for name, role in ((n, r) for n, r in resources.items() if r["Type"] == "AWS::IAM::Role" and n != "RetrainingTaskRole"):
+        assert "sts:GetWebIdentityToken" not in json.dumps(role), name
+
+
+def test_the_retraining_task_defaults_to_the_stored_key_so_nothing_changes_until_the_identity_ids_exist():
+    template = check.load_template()
+    assert template["Parameters"]["OpenAIAuthMode"]["Default"] == "stored_key"
+    assert template["Parameters"]["OpenAIIdentityProviderId"]["Default"] == ""
+    assert template["Parameters"]["OpenAIServiceAccountId"]["Default"] == ""
+    container = template["Resources"]["RetrainingTaskDefinition"]["Properties"]["ContainerDefinitions"][0]
+    assert {row["Name"]: row["Value"] for row in container["Environment"]}["OPENAI_AUTH_MODE"] == {"Ref": "OpenAIAuthMode"}
