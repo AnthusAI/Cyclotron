@@ -188,6 +188,7 @@ class ControlScheduler:
                     },
                     protected=tuple(row.item for row in development) + tuple(protected),
                     human_explanations=wheel.optimizer_context["human_explanations"],
+                    max_chars=getattr(wheel.optimizer, "briefing_chars", None),
                 )
 
             proposals, lineage = await ask_round(
@@ -406,6 +407,7 @@ class ControlScheduler:
                     },
                     protected=tuple(row.item for row in development) + tuple(protected),
                     human_explanations=wheel.optimizer_context["human_explanations"],
+                    max_chars=getattr(wheel.optimizer, "briefing_chars", None),
                 )
                 proposal = {control: wheel.active.config.briefing_state()[control]}
                 if control not in discovered:

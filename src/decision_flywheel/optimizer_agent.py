@@ -11,17 +11,49 @@ import asyncio
 import hashlib
 import inspect
 import json
+import re
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field
+from itertools import zip_longest
 from time import perf_counter
 
 from .context import _normalized_text
 from .models import DecisionTask, Item, LabeledItem
 
+_ERROR_CODE = re.compile(r"[a-z0-9_.-]{1,64}")
+
 
 def _json(value: object) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+SELECTION_POLICY = "label-balanced-hash-order/v1"
+
+
+def _fit_feedback(document: dict, max_chars: int) -> dict:
+    """The document with as much feedback as fits ``max_chars``, chosen reproducibly.
+
+    Records are ordered by a hash of their id (no recency or content bias), taken in turn from each label so a rare
+    label is not crowded out, and a record that does not fit is skipped, not allowed to end the selection. The result
+    depends only on the records and the budget, so the same evidence gives the same briefing and fingerprint.
+    """
+    feedback = document["feedback"]
+    by_label: dict[str, list[dict]] = {}
+    for record in sorted(feedback, key=lambda r: hashlib.sha256(f"{SELECTION_POLICY}:{r['id']}".encode()).hexdigest()):
+        by_label.setdefault(record["label"], []).append(record)
+    queues = [by_label[label] for label in sorted(by_label)]
+    order = [record for rank in zip_longest(*queues) for record in rank if record is not None]
+    selection = {"policy": SELECTION_POLICY, "total": len(feedback), "included": 0, "budget_chars": max_chars}
+    chosen: set[str] = set()
+    used = len(_json({**document, "feedback": [], "evidence_selection": selection})) + 8  # room for the counts
+    for record in order:
+        cost = len(_json(record)) + 1
+        if used + cost <= max_chars:
+            chosen.add(record["id"])
+            used += cost
+    kept = [record for record in feedback if record["id"] in chosen]
+    return {**document, "feedback": kept, "evidence_selection": {**selection, "included": len(kept)}}
 
 
 @dataclass(frozen=True)
@@ -47,7 +79,13 @@ class FeedbackBriefing:
         current: Mapping[str, object],
         protected: Sequence[Item],
         human_explanations: Sequence[str] = (),
+        max_chars: int | None = None,
     ) -> FeedbackBriefing:
+        """``max_chars`` bounds the encoded briefing to what the optimizer's provider accepts.
+
+        Over that bound, a deterministic subset of the feedback is kept (see ``_fit_feedback``), and the briefing says
+        so in ``evidence_selection``, so the optimizer is never shown a sample as if it were everything.
+        """
         if isinstance(human_explanations, (str, bytes)) or any(
             not isinstance(v, str) or not v.strip() for v in human_explanations
         ):
@@ -76,16 +114,18 @@ class FeedbackBriefing:
                     "prediction_matches_label": (initial == task.validate_label(row.label) if initial is not None else None),
                 }
             )
-        return cls(
-            _json(
-                {
-                    "task": {"name": task.name, "labels": task.labels, "instructions": task.instructions},
-                    "current": dict(current),
-                    "feedback": feedback,
-                    "human_explanations": list(human_explanations),
-                }
-            )
-        )
+        document = {
+            "task": {"name": task.name, "labels": task.labels, "instructions": task.instructions},
+            "current": dict(current),
+            "feedback": feedback,
+            "human_explanations": list(human_explanations),
+        }
+        if max_chars is not None:
+            if type(max_chars) is not int or max_chars < 1:
+                raise ValueError("optimizer briefing budget must be a positive integer")
+            if len(_json(document)) > max_chars:
+                document = _fit_feedback(document, max_chars)
+        return cls(_json(document))
 
 
 @dataclass(frozen=True)
@@ -109,6 +149,7 @@ Each feedback record may include initial_answer_value, the prediction shown befo
 the human vote, and prediction_matches_label. Use disagreements and explanations
 to diagnose missing criteria. Null means no recorded prediction; do not guess one.
 These historical predictions describe earlier configurations, not current accuracy.
+If evidence_selection is present, feedback is a reproducible sample of evidence_selection.total records; do not infer class frequencies from it.
 Three independent controls are available: rubric (main decision criteria),
 example_ids (a fixed ordered subset of training examples), and tasks (additional
 classification questions whose probabilities become features for a numerical
@@ -206,6 +247,11 @@ class OptimizerAgent:
         self.complete = complete
         self.observer = observer or (lambda event: None)
 
+    @property
+    def briefing_chars(self) -> int | None:
+        """The most briefing characters the transport accepts, if it says; briefings are built within it."""
+        return getattr(self.complete, "briefing_chars", None)
+
     def request_messages(self, briefing: FeedbackBriefing) -> list[dict[str, str]]:
         """Exact provider-bound messages; previewing never calls a model."""
         control = briefing.payload.get("current", {}).get("control_under_test")
@@ -278,7 +324,15 @@ class OptimizerAgent:
         return messages, base
 
     def _failed(self, base, error):
-        self.observer({**base, "kind": "optimizer-failed", "error_type": type(error).__name__})
+        event = {**base, "kind": "optimizer-failed", "error_type": type(error).__name__}
+        # A provider's short error code (for example context_length_exceeded) is a fixed identifier, never the message.
+        code = getattr(error, "code", None)
+        if isinstance(code, str) and _ERROR_CODE.fullmatch(code):
+            event["error_code"] = code
+        status = getattr(error, "status_code", None)
+        if type(status) is int:
+            event["status_code"] = status
+        self.observer(event)
         return RuntimeError("optimizer request failed; see the recorded error type")
 
     def _replied(self, base, reply, started) -> str:
