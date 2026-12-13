@@ -186,6 +186,25 @@
       "Description": "Exact IAM role ARN allowed to assume the machine invoker role; empty creates no machine access",
       "Type": "String"
     },
+    "OpenAIAuthMode": {
+      "AllowedValues": [
+        "stored_key",
+        "workload_identity"
+      ],
+      "Default": "stored_key",
+      "Description": "How the retraining task reaches OpenAI. stored_key reads cyclotron/providers/openai-optimizer; workload_identity exchanges a short-lived AWS web identity token. Never a fallback from one to the other",
+      "Type": "String"
+    },
+    "OpenAIIdentityProviderId": {
+      "Default": "",
+      "Description": "OpenAI workload identity provider id (an identifier, not a secret); required when OpenAIAuthMode is workload_identity",
+      "Type": "String"
+    },
+    "OpenAIServiceAccountId": {
+      "Default": "",
+      "Description": "OpenAI service account id the retraining role maps to (an identifier, not a secret); required when OpenAIAuthMode is workload_identity",
+      "Type": "String"
+    },
     "PredictionModel": {
       "AllowedPattern": "[A-Za-z0-9._-]{1,64}",
       "Default": "jev-1.13.0",
@@ -312,7 +331,7 @@
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-682849160744-us-east-1",
-          "S3Key": "cyclotron-console/backend/be434c554ff53e3c943c315e8017334de65cd9f8272cbcdfb7ef73e0ddc7ba90"
+          "S3Key": "cyclotron-console/backend/6162562b0afd89839df8c1cfb63a73358bb328f0da06792d3df2dfdd5147a3e7"
         },
         "Environment": {
           "Variables": {
@@ -1229,12 +1248,30 @@
               },
               {
                 "Name": "CYCLOTRON_PACKAGE_KEY",
-                "Value": "cyclotron-console/backend/be434c554ff53e3c943c315e8017334de65cd9f8272cbcdfb7ef73e0ddc7ba90"
+                "Value": "cyclotron-console/backend/6162562b0afd89839df8c1cfb63a73358bb328f0da06792d3df2dfdd5147a3e7"
               },
               {
                 "Name": "CYCLOTRON_RETRAIN_ROLE_ARN",
                 "Value": {
                   "Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cyclotron-retraining-task"
+                }
+              },
+              {
+                "Name": "OPENAI_AUTH_MODE",
+                "Value": {
+                  "Ref": "OpenAIAuthMode"
+                }
+              },
+              {
+                "Name": "OPENAI_IDENTITY_PROVIDER_ID",
+                "Value": {
+                  "Ref": "OpenAIIdentityProviderId"
+                }
+              },
+              {
+                "Name": "OPENAI_SERVICE_ACCOUNT_ID",
+                "Value": {
+                  "Ref": "OpenAIServiceAccountId"
                 }
               }
             ],
@@ -1355,6 +1392,19 @@
                   "Resource": {
                     "Fn::Sub": "arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:cyclotron/providers/openai-optimizer-??????"
                   }
+                },
+                {
+                  "Action": "sts:GetWebIdentityToken",
+                  "Condition": {
+                    "ForAllValues:StringEquals": {
+                      "sts:IdentityTokenAudience": "https://api.openai.com/v1"
+                    },
+                    "NumericLessThanEquals": {
+                      "sts:DurationSeconds": 300
+                    }
+                  },
+                  "Effect": "Allow",
+                  "Resource": "*"
                 }
               ],
               "Version": "2012-10-17"
@@ -1435,7 +1485,7 @@
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-682849160744-us-east-1",
-          "S3Key": "cyclotron-console/backend/be434c554ff53e3c943c315e8017334de65cd9f8272cbcdfb7ef73e0ddc7ba90"
+          "S3Key": "cyclotron-console/backend/6162562b0afd89839df8c1cfb63a73358bb328f0da06792d3df2dfdd5147a3e7"
         },
         "Environment": {
           "Variables": {
