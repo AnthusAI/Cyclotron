@@ -8,7 +8,15 @@ Reviewed, committed, not yet deployed. `scripts/dev/check_lab_template.sh` and
 snapshot (`aws cloudformation get-template --template-stage Original`), empty
 `operations`, and empty this list.
 
-No pending template changes. Code plus a `StandingRuns` parameter change are pending for PPY-2a8d9a: per-binding `contextField` (docs/standing-runs.md). It needs no template operation; the deploy is the code package and a `StandingRuns` value with each context-reading binding's `contextField` added and its `revision` moved, in one change set.
+Pending for PPY-617f75 (OpenAI workload identity federation for the retraining task, alongside stored keys). Nothing changes until `OpenAIAuthMode` is set to `workload_identity`: the default is `stored_key`, the mode the task runs in today.
+
+- `/Resources/RetrainingTaskRole/Properties/Policies/0/PolicyDocument/Statement/-`: `sts:GetWebIdentityToken` for the task role only, on `*`, under `ForAllValues:StringEquals sts:IdentityTokenAudience = https://api.openai.com/v1` and `NumericLessThanEquals sts:DurationSeconds = 300`. It is inert until `aws iam enable-outbound-web-identity-federation` has been run once in the account.
+- `/Parameters/OpenAIAuthMode` (default `stored_key`, allowed `stored_key` or `workload_identity`), `/Parameters/OpenAIIdentityProviderId` and `/Parameters/OpenAIServiceAccountId` (default empty): the per-workload choice. They are identifiers, not secrets.
+- `/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-` (three entries): `OPENAI_AUTH_MODE`, `OPENAI_IDENTITY_PROVIDER_ID`, `OPENAI_SERVICE_ACCOUNT_ID`, from those parameters.
+
+The `cyclotron/providers/openai-optimizer` grant the deployed role already holds (deployed 2026-12-05) is in both the template and the snapshot, so there is no drift left to resolve there.
+
+Before this: no pending template changes. Code plus a `StandingRuns` parameter change are pending for PPY-2a8d9a: per-binding `contextField` (docs/standing-runs.md). It needs no template operation; the deploy is the code package and a `StandingRuns` value with each context-reading binding's `contextField` added and its `revision` moved, in one change set.
 
 Previously: a decision can no longer wedge its run, and retraining reads OpenAI's own key (lab code 0e778c9, package sha256 `2f99ef425c37243efea1feeeca9f4c6d474d828598f72fcb70100837b85f809a`), deployed on 2026-12-05 with change set `receipts-0e778c9` at about 13:33Z. The worker writes a failed receipt from a watchdog thread before its limit and takes over an engine root whose owner outlived any invocation; it learns its lifetime from the new `CYCLOTRON_WORKER_TIMEOUT_SECONDS` (`'900'`, equal to its `Timeout`). The stuck-run alarm went live: `StuckRunTopic` (SNS, no subscription in the stack), `StuckRunAlarm` on `Cyclotron/Lab` `StuckRunMinutes` above 20 for 2 one-minute periods or missing, and the `StuckRunTopicArn` output. One `RetrainingTaskRole` statement was appended: `secretsmanager:GetSecretValue` on `cyclotron/providers/openai-optimizer` only. The snapshot was refreshed.
 

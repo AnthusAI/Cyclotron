@@ -458,17 +458,24 @@ def retrain(runtime, target, *, model, optimizer, principal, directory, transpor
     return summary
 
 
-def optimizer_transport(secrets_client_factory):
-    """The optimizer's OpenAI client, keyed from OpenAI's own secret, never the decision model's."""
-    from openai import OpenAI
+def optimizer_transport(secrets_client_factory, sts_client_factory=None, environ=None):
+    """The optimizer's OpenAI client, in the auth mode the task is configured for (OPENAI_AUTH_MODE).
 
+    ``stored_key`` (the default) reads OpenAI's own secret, never the decision model's; ``workload_identity``
+    exchanges a short-lived AWS web identity token. A failure in the chosen mode is raised, not retried in the other.
+    """
     from .adapters.openai_optimizer import OpenAIOptimizer
-    from .provider_credentials import OPTIMIZER_SECRET_NAME, SecretsManagerKeySource
+    from .provider_credentials import OPTIMIZER_SECRET_NAME, OpenAIAuth, build_openai_client
 
-    key = SecretsManagerKeySource(secrets_client_factory, name=OPTIMIZER_SECRET_NAME)()
-    return OpenAIOptimizer(
-        OpenAI(api_key=key, max_retries=0, timeout=OPTIMIZER_CALL_SECONDS), model=OPTIMIZER_MODEL, max_calls=1000
+    client = build_openai_client(
+        OpenAIAuth.from_environment(os.environ if environ is None else environ),
+        secrets_client_factory=secrets_client_factory,
+        sts_client_factory=sts_client_factory,
+        secret_name=OPTIMIZER_SECRET_NAME,
+        max_retries=0,
+        timeout=OPTIMIZER_CALL_SECONDS,
     )
+    return OpenAIOptimizer(client, model=OPTIMIZER_MODEL, max_calls=1000)
 
 
 def main():
@@ -483,7 +490,13 @@ def main():
     model, _ = host.model_factory(config)
     from botocore.session import get_session
 
-    transport = optimizer_transport(lambda: get_session().create_client("secretsmanager", region_name=host.config.region))
+    transport = optimizer_transport(
+        lambda: get_session().create_client("secretsmanager", region_name=host.config.region),
+        # The regional STS endpoint only, as the federation setup requires.
+        lambda: get_session().create_client(
+            "sts", region_name=host.config.region, endpoint_url=f"https://sts.{host.config.region}.amazonaws.com"
+        ),
+    )
     with tempfile.TemporaryDirectory() as directory:
         retrain(
             host,
