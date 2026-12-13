@@ -4,8 +4,18 @@ from __future__ import annotations
 
 from ..optimizer_agent import OptimizerReply
 
+# What OpenAI accepts for gpt-6-luna: 922,000 input tokens and a 10 MiB message string (both reported by the API in
+# its 400 errors). The briefing is capped well inside both, assuming as little as two characters per token.
+INPUT_TOKEN_LIMIT = 922_000
+MESSAGE_CHAR_LIMIT = 10_485_760
+CHARS_PER_TOKEN_FLOOR = 2
+HEADROOM = 0.8  # for the system prompt and the reply
+
 
 class OpenAIOptimizer:
+    # The most characters of briefing this provider accepts; callers that build a briefing bound it to this.
+    briefing_chars = int(min(INPUT_TOKEN_LIMIT * CHARS_PER_TOKEN_FLOOR, MESSAGE_CHAR_LIMIT) * HEADROOM)
+
     def __init__(self, client, *, model: str, max_calls: int = 10, async_client=None):
         if not isinstance(model, str) or not model.strip():
             raise ValueError("optimizer model must be explicit")

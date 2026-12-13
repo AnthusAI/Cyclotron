@@ -8,6 +8,8 @@ Reviewed, committed, not yet deployed. `scripts/dev/check_lab_template.sh` and
 snapshot (`aws cloudformation get-template --template-stage Original`), empty
 `operations`, and empty this list.
 
+Code only, for the retraining failure of 2026-12-12 and 12-13 (`optimizer request failed`): the optimizer briefing was uncapped, and the `shipped-relevance` output (2,613 votes, about 28M characters) exceeded OpenAI's 922,000-token and 10 MiB limits for `gpt-6-luna`, so every retrain failed with `context_length_exceeded` (HTTP 400). The briefing is now cut to the provider's budget with a recorded, reproducible selection, and the task log prints `retraining_optimizer_failed` with the error type and code. It needs no template operation; the deploy is the code package (`CYCLOTRON_PACKAGE_KEY` on the worker and the retraining task definition).
+
 Pending for PPY-617f75 (OpenAI workload identity federation for the retraining task, alongside stored keys). Nothing changes until `OpenAIAuthMode` is set to `workload_identity`: the default is `stored_key`, the mode the task runs in today.
 
 - `/Resources/RetrainingTaskRole/Properties/Policies/0/PolicyDocument/Statement/-`: `sts:GetWebIdentityToken` for the task role only, on `*`, under `ForAllValues:StringEquals sts:IdentityTokenAudience = https://api.openai.com/v1` and `NumericLessThanEquals sts:DurationSeconds = 300`. It is inert until `aws iam enable-outbound-web-identity-federation` has been run once in the account.

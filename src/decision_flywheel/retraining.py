@@ -478,6 +478,20 @@ def optimizer_transport(secrets_client_factory, sts_client_factory=None, environ
     return OpenAIOptimizer(client, model=OPTIMIZER_MODEL, max_calls=1000)
 
 
+def log_optimizer_failure(event):
+    """The task's log is the only durable place a failed optimizer request is visible: its local store is discarded."""
+    if event.get("kind") == "optimizer-failed":
+        print(
+            json.dumps(
+                {
+                    "event": "retraining_optimizer_failed",
+                    **{k: event[k] for k in ("error_type", "error_code", "status_code", "requested_model") if k in event},
+                }
+            ),
+            flush=True,
+        )
+
+
 def main():
     """The Fargate task's entry point."""
     from .cloud_entry import runtime
@@ -502,7 +516,7 @@ def main():
             host,
             target,
             model=Deadlined(model, MODEL_CALL_SECONDS),
-            optimizer=OptimizerAgent(transport),
+            optimizer=OptimizerAgent(transport, observer=log_optimizer_failure),
             transport=transport,
             principal=os.environ["CYCLOTRON_RETRAIN_ROLE_ARN"],
             directory=directory,

@@ -1,6 +1,7 @@
 """A standing run retrains itself, over the real hosted API, queue, worker and S3 stores, with scripted models."""
 
 import asyncio
+import json
 import sys
 from dataclasses import replace
 from types import SimpleNamespace
@@ -409,3 +410,36 @@ def test_a_single_publication_decision_is_read_like_a_shared_one():
         3,
         {"alpha": {"label": "include", "confidence": None}},
     )
+
+
+def test_the_openai_optimizer_declares_a_briefing_budget_inside_the_providers_limits():
+    from .adapters.openai_optimizer import INPUT_TOKEN_LIMIT, MESSAGE_CHAR_LIMIT, OpenAIOptimizer
+
+    budget = OpenAIOptimizer(object(), model="m").briefing_chars
+    assert 0 < budget < MESSAGE_CHAR_LIMIT
+    assert budget < INPUT_TOKEN_LIMIT * 2
+
+
+def test_a_failed_optimizer_request_is_printed_to_the_task_log_without_its_message(capsys):
+    from .retraining import log_optimizer_failure
+
+    log_optimizer_failure({"kind": "optimizer-request", "messages": ["private"]})
+    log_optimizer_failure(
+        {
+            "kind": "optimizer-failed",
+            "error_type": "BadRequestError",
+            "error_code": "context_length_exceeded",
+            "status_code": 400,
+            "requested_model": "gpt-6-luna",
+            "messages": ["private"],
+        }
+    )
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(lines) == 1
+    assert json.loads(lines[0]) == {
+        "event": "retraining_optimizer_failed",
+        "error_type": "BadRequestError",
+        "error_code": "context_length_exceeded",
+        "status_code": 400,
+        "requested_model": "gpt-6-luna",
+    }
