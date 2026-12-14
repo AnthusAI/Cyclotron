@@ -75,3 +75,10 @@ Feature: A decision always ends, so a standing run's queue never wedges
     Then every attempt makes one provider call and ends with the provider's failed receipt
     And no attempt is refused for needing an operator retry
     And the log names each failure's class and status without its text
+
+  Scenario: An engine status read that never finishes fails fast and names its step
+    Given a standing run with an item waiting to be decided
+    When the engine's status read never finishes
+    Then the decision ends with a failed receipt saying the status could not be read in time
+    And the log names the status step
+

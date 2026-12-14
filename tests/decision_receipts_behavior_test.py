@@ -166,6 +166,37 @@ def next_completes(lab):
     assert len(lab.dispatched) == 1  # only the second decision reached the provider counter
 
 
+@when("the engine's status read never finishes")
+def status_never_finishes(lab, capsys):
+    from decision_flywheel import hosted_publications
+    from decision_flywheel.publication_lab import PublicationLab
+
+    real = PublicationLab.command
+
+    async def stalled(self, actor, publication, operation, payload, **kwargs):
+        if operation == "status":
+            await asyncio.sleep(60)
+        return await real(self, actor, publication, operation, payload, **kwargs)
+
+    lab.monkeypatch.setattr(PublicationLab, "command", stalled)
+    lab.monkeypatch.setattr(hosted_publications, "STATUS_SECONDS", 0.2)
+    lab.outcomes.append(run(lab, lambda: lab.worker.worker().process(lab.message, ending_in(LIFETIME))))
+    lab.log = capsys.readouterr().out
+
+
+@then("the decision ends with a failed receipt saying the status could not be read in time")
+def status_failed(lab):
+    assert lab.outcomes[0] == {"status": "failed", "jobId": lab.jobs[0], "code": "source_refused"}
+    assert "send the item again" in json.dumps(run(lab, lambda: receipt(lab, lab.jobs[0])).json())
+
+
+@then("the log names the status step")
+def status_logged(lab):
+    assert "decision_status_timeout" in lab.log
+    phases = [json.loads(line)["phase"] for line in lab.log.splitlines() if '"decision_phase"' in line]
+    assert "status_snapshot" in phases and "execution_entered" in phases and "status_read" not in phases
+
+
 # An engine left owned by a dead worker ------------------------------------------------------------------------
 
 
