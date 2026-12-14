@@ -343,11 +343,12 @@ def always_fails(lab):
 
 
 @when("the same item is sent again after each failure, under a new request id each time")
-def send_four_times(lab):
+def send_four_times(lab, capsys):
     for attempt in range(4):
         lab.outcomes.append(run(lab, lambda: _decide(lab, "hn-1", ending_in(LIFETIME), f"req-hn-1-{attempt}")))
         lab.dispatched_after = [*getattr(lab, "dispatched_after", []), len(lab.dispatched)]
     lab.receipt = run(lab, lambda: receipt(lab, lab.jobs[-1]))
+    lab.log = capsys.readouterr().out
 
 
 @then("each of the first three attempts makes one provider call and ends with the provider's failed receipt")
@@ -364,6 +365,10 @@ def fourth_refused(lab):
     assert lab.dispatched_after[3] == 3
     assert lab.outcomes[3] == {"status": "failed", "jobId": lab.jobs[3], "code": "source_refused"}
     assert lab.receipt.status_code == 409 and "needs an operator retry" in lab.receipt.json()["message"]
+    # Every refusal says why in the worker's log (the fixed code only), so a run of failed receipts is never unexplained.
+    assert lab.log.count("decision_refused code=provider_failed") == 3
+    assert lab.log.count("decision_refused code=source_refused") == 1
+    assert "provider unavailable" not in lab.log
 
 
 # A completed decision -------------------------------------------------------------------------------------------
