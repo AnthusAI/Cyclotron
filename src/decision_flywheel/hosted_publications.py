@@ -26,6 +26,7 @@ from .machine_access import MachineActor
 from .optimizer_agent import DisabledOptimizer
 from .priming_context import catalog_priming, decode_priming
 from .prospectus_accounts import AccountAccessDenied, ProspectusUnavailable, VerifiedAccountSession
+from .provider_failures import account_level, status_of
 from .publication_lab import (
     CONTRACT,
     DECISION_CONTRACT,
@@ -672,8 +673,17 @@ class DecisionModel(AuthorizedModel):
         except CommandRefused:
             raise
         except Exception as error:
-            print(f"decision_provider_failed {type(error).__name__}")  # class only: no job content or credentials
-            raise CommandRefused("provider_failed", PROVIDER_FAILED) from None
+            account = account_level(error)
+            status = status_of(error)
+            # Class and status only: no job content or credentials.
+            print(
+                f"decision_provider_failed {type(error).__name__}"
+                + (f" status={status}" if status is not None else "")
+                + f" account_level={str(account).lower()}"
+            )
+            refusal = CommandRefused("provider_failed", PROVIDER_FAILED)
+            refusal.account_level = account  # The shared request records it, so it is not a strike against the decision.
+            raise refusal from None
         decision_phases.phase("provider_returned")
         return result
 

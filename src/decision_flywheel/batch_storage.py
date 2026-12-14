@@ -3,7 +3,7 @@
 import json
 import re
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import RLock
 from typing import Protocol
@@ -48,17 +48,36 @@ class BatchRecord:
     generation: int
     owner: str
     claimed: bool = False
+    strikes: int = 0  # Only on a reservation: the strikes the request had before this attempt. Never stored on a pending row.
 
 
 def valid_failed_attempts(value):
     return value is None or (type(value) is int and value >= 1)
 
 
-def failed_may_repeat(status, generation, failed_attempts):
-    """A failed attempt ended before any answer was kept, so the request may run again, up to ``failed_attempts``
-    attempts in all. The limit stops an item that fails every time from paying forever; an interrupted request
-    (a provider call may have been made) still needs an operator."""
-    return status == "failed" and failed_attempts is not None and generation < failed_attempts
+def strikes_of(status, generation, payload):
+    """What a request's latest settled attempt counts against it. A failure the provider's account caused (payment,
+    key, quota, outage) records the strikes it carried unchanged; a failure about the decision itself adds one; a
+    failure recorded before strikes were kept counted every attempt."""
+    if status != "failed":
+        return 0
+    try:
+        value = json.loads(payload)["strikes"] if payload else None
+    except (ValueError, TypeError, KeyError):
+        value = None
+    return value if type(value) is int and value >= 0 else generation
+
+
+def failure_payload(strikes, account_level):
+    return json.dumps({"strikes": strikes + (0 if account_level else 1), "account_level": bool(account_level)}, sort_keys=True)
+
+
+def failed_may_repeat(status, generation, failed_attempts, payload=None):
+    """A failed attempt ended before any answer was kept, so the request may run again until it has ``failed_attempts``
+    strikes. An account-level failure (see ``provider_failures``) is not a strike, so an outage of the provider's
+    account never locks a request. The limit stops an item that fails every time from paying forever; an interrupted
+    request (a provider call may have been made) still needs an operator."""
+    return status == "failed" and failed_attempts is not None and strikes_of(status, generation, payload) < failed_attempts
 
 
 class BatchStorage(Protocol):
@@ -294,7 +313,7 @@ class SQLiteBatchStorage:
                 and row.status != "complete"
                 and not retry_failed
                 and not (row.status == "interrupted" and row.payload == '{"learning_abandoned":true}')
-                and not failed_may_repeat(row.status, row.generation, failed_attempts)
+                and not failed_may_repeat(row.status, row.generation, failed_attempts, row.payload)
             ):
                 raise RuntimeError("explicit retry required for interrupted batch")
             if maximum is not None and self.requests() >= maximum:
@@ -312,7 +331,8 @@ class SQLiteBatchStorage:
             )
             if claim:
                 self._claims.add((fingerprint, owner))
-            return self._get(fingerprint)
+            carried = strikes_of(row.status, row.generation, row.payload) if row else 0
+            return replace(self._get(fingerprint), strikes=carried)
 
     def claim(self, fingerprint, owner):
         with self.lock, self.db:

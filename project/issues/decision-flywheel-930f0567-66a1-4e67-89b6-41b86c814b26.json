@@ -1,0 +1,20 @@
+{
+  "id": "decision-flywheel-930f0567-66a1-4e67-89b6-41b86c814b26",
+  "title": "Provider account failures are not strikes against a decision",
+  "description": "Ryan 12-14: errors shouldn't count against the three strikes. On 2026-12-14 the TypeSafe account was unfunded (HTTP 402); every decision failed, each request hit FAILED_DECISION_ATTEMPTS (3) and 21 decisions stayed locked behind an operator retry (command_recovery retry-failed) even after the account was funded. Why: an outage of the provider's account (payment, key, quota, availability) is no evidence against the request, so it must not cost the request its retries; only failures about the decision itself (unusable reply, validation, refusal of the request, HTTP 400/422) are strikes. Design: provider_failures.account_level classifies by HTTP status (401/402/403/429/5xx) or timeout/connection error. The shared request's failed payload carries {strikes, account_level}; reserve returns the strikes carried forward (BatchRecord.strikes, not persisted on pending rows); failed_may_repeat compares strikes, not generation. A legacy failed record with no payload counts every attempt; an operator retry (interrupted generation) resets strikes. Not a silent loop: each failure is recorded, logged as decision_provider_failed <class> status=<n> account_level=true (never text), the request budget and the receipt still apply, and a standing outage stays visible in that line. Alternative rejected: not recording account failures at all (loses the record) or raising the limit (does not fix an outage longer than the limit).",
+  "type": "task",
+  "status": "open",
+  "priority": 1,
+  "assignee": null,
+  "creator": null,
+  "parent": null,
+  "labels": [],
+  "dependencies": [],
+  "comments": [],
+  "created_at": "2026-12-14T15:55:21.699360Z",
+  "updated_at": "2026-12-14T15:55:21.699426Z",
+  "closed_at": null,
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {}
+}
