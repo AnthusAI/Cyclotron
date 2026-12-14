@@ -326,8 +326,18 @@ class Deadlined:
 
     async def _within(self, call, args, kwargs):
         self.requests += 1
-        async with asyncio.timeout(self._seconds):
-            return await call(*args, **kwargs)
+        try:
+            async with asyncio.timeout(self._seconds):
+                return await call(*args, **kwargs)
+        except Exception as error:
+            # The engine records the type in a local store that the task discards, and re-raises without it.
+            row = {"event": "retraining_decision_failed", "error_type": type(error).__name__}
+            for name in ("status", "status_code"):
+                value = getattr(error, name, None)
+                if type(value) is int:
+                    row[name] = value
+            print(json.dumps(row), flush=True)
+            raise
 
 
 def definition_of(config):

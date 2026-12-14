@@ -210,6 +210,23 @@ def test_a_hung_model_call_fails_instead_of_holding_the_task_open():
         asyncio.run(Deadlined(Hung(), 0.01).classify_many())
 
 
+def test_a_failed_decision_model_call_prints_its_kind_to_the_task_log_and_still_fails(capsys):
+    class Rejected(Exception):
+        status = 422
+
+    class Model:
+        async def classify_many(self, *args, **kwargs):
+            raise Rejected("private text")
+
+    with pytest.raises(Rejected):
+        asyncio.run(Deadlined(Model(), 5).classify_many())
+    assert json.loads(capsys.readouterr().out) == {
+        "event": "retraining_decision_failed",
+        "error_type": "Rejected",
+        "status": 422,
+    }
+
+
 def test_a_second_round_grows_from_the_first_and_learns_only_when_new_votes_are_worth_it(identity, monkeypatch, tmp_path):
     worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
     ecs = Ecs()
