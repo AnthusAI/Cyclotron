@@ -1119,6 +1119,36 @@ def test_a_failed_request_is_tried_again_up_to_its_attempt_limit_and_then_needs_
     assert s.requests() == 3
 
 
+def test_account_level_failures_are_not_strikes_and_decision_failures_are():
+    from decision_flywheel.batch_storage import failure_payload
+
+    s = store()
+    fingerprint = "c" * 64
+    kinds = [True] * 5 + [False, True, False]  # five outages, a strike, an outage, a strike
+    row = None
+    for account in kinds:
+        owner = str(uuid4())
+        row = s.reserve(fingerprint, None, owner, claim=True, failed_attempts=3)
+        s.settle(fingerprint, owner, "failed", failure_payload(row.strikes, account))
+    assert row.generation == 8
+    owner = str(uuid4())
+    row = s.reserve(fingerprint, None, owner, claim=True, failed_attempts=3)  # two strikes: still retryable
+    assert row.strikes == 2
+    s.settle(fingerprint, owner, "failed", failure_payload(row.strikes, False))
+    with pytest.raises(RuntimeError, match="explicit retry required"):  # the third strike locks it
+        s.reserve(fingerprint, None, str(uuid4()), claim=True, failed_attempts=3)
+
+
+def test_a_failure_recorded_before_strikes_counted_every_attempt():
+    s = store()
+    for _ in range(3):
+        owner = str(uuid4())
+        s.reserve("d" * 64, None, owner, claim=True, failed_attempts=3)
+        s.settle("d" * 64, owner, "failed")  # no payload: the old record
+    with pytest.raises(RuntimeError, match="explicit retry required"):
+        s.reserve("d" * 64, None, str(uuid4()), claim=True, failed_attempts=3)
+
+
 def test_an_automatic_retry_never_repeats_a_completed_or_interrupted_request():
     s = store()
     done, cut = str(uuid4()), str(uuid4())

@@ -46,7 +46,7 @@ import re
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from uuid import uuid4
 
@@ -58,6 +58,7 @@ from .batch_storage import (
     StorageScope,
     failed_may_repeat,
     is_reply_reference,
+    strikes_of,
     valid_failed_attempts,
     validate_request,
     validate_snapshot,
@@ -895,7 +896,7 @@ class S3BatchStorage:
                 and row["status"] != "complete"
                 and not retry_failed
                 and not (row["status"] == "interrupted" and may_repeat(row["payload"]))
-                and not failed_may_repeat(row["status"], row["generation"], failed_attempts)
+                and not failed_may_repeat(row["status"], row["generation"], failed_attempts, row["payload"])
             ):
                 raise RuntimeError("explicit retry required for interrupted batch")
             attempts, superseded = view.value["attempts"], view.value["superseded"]
@@ -910,7 +911,8 @@ class S3BatchStorage:
                 fingerprint, number, owner, attempts + 1, supersedes, "pending", None, claim, revision + (1 if claim else 0)
             )
             change = _Change([*view.value["held"], fresh], attempts + 1, superseded, attempt=fresh)
-            return self._batch(fresh), change
+            carried = strikes_of(row["status"], row["generation"], row["payload"]) if row else 0
+            return replace(self._batch(fresh), strikes=carried), change
 
         result, created = self._write(plan)
         if created and claim:

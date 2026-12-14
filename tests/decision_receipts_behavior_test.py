@@ -371,6 +371,36 @@ def fourth_refused(lab):
     assert "provider unavailable" not in lab.log
 
 
+class PaymentRequired(Exception):
+    status = 402
+
+
+@given("a standing run whose provider account is out of funds")
+def out_of_funds(lab):
+    async def failing(*args, **kwargs):
+        lab.dispatched.append(1)
+        raise PaymentRequired("private text")
+
+    lab.model.classify_many = failing
+
+
+@then("every attempt makes one provider call and ends with the provider's failed receipt")
+def every_attempt_calls(lab):
+    assert lab.dispatched_after == [1, 2, 3, 4]
+    assert [o["code"] for o in lab.outcomes] == ["provider_failed"] * 4
+
+
+@then("no attempt is refused for needing an operator retry")
+def never_locked(lab):
+    assert "source_refused" not in lab.log and "operator retry" not in json.dumps(lab.receipt.json())
+
+
+@then("the log names each failure's class and status without its text")
+def log_names_failure(lab):
+    assert lab.log.count("decision_provider_failed PaymentRequired status=402 account_level=true") == 4
+    assert "private text" not in lab.log
+
+
 # A completed decision -------------------------------------------------------------------------------------------
 
 

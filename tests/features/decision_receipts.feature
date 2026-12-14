@@ -68,3 +68,10 @@ Feature: A decision always ends, so a standing run's queue never wedges
     Given a standing run whose first decision was claimed by a worker a moment ago, with another item waiting
     When the sweep runs
     Then the claim is still running and the item behind it is still waiting
+
+  Scenario: A provider account failure is not a strike against the decision
+    Given a standing run whose provider account is out of funds
+    When the same item is sent again after each failure, under a new request id each time
+    Then every attempt makes one provider call and ends with the provider's failed receipt
+    And no attempt is refused for needing an operator retry
+    And the log names each failure's class and status without its text

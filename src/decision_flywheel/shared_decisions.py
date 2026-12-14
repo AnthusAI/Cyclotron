@@ -7,12 +7,13 @@ from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from .batch_storage import BatchInProgress, SQLiteBatchStorage
+from .batch_storage import BatchInProgress, SQLiteBatchStorage, failure_payload
 from .batched_classification import batch_request, output_shares
 from .classifier_config import ClassifiedAnswers
 from .decision_cache import CacheOptions
 from .decision_phases import phase
 from .models import DecisionResult
+from .provider_failures import account_level
 from .storage_errors import ReservationUncertain, StorageUncertain
 
 
@@ -168,8 +169,11 @@ class SharedDecisions:
                         config, ClassifiedAnswers(result.answers[identifier], result.model, None, result.latency_ms)
                     )
                 payload = {"result": asdict(result), "exchanges": exchanges}
-            except Exception:
-                self.storage.settle(fingerprint, owner, "failed")
+            except Exception as error:
+                # An account-level failure (payment, key, quota, outage) is recorded but is not a strike against the request.
+                account = getattr(error, "account_level", None)
+                account = account_level(error) if account is None else account
+                self.storage.settle(fingerprint, owner, "failed", failure_payload(row.strikes, account))
                 raise
             # An uncertain publication must not be converted into a failed,
             # automatically retryable provider attempt.
