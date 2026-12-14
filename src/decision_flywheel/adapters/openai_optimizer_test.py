@@ -71,3 +71,10 @@ def test_an_async_client_is_awaited_under_the_same_ceiling_as_the_sync_client():
 def test_without_an_async_client_the_transport_stays_synchronous():
     transport = OpenAIOptimizer(None, model="fake", max_calls=1)
     assert not hasattr(transport, "acomplete")
+
+
+def test_a_transport_with_only_an_async_client_refuses_the_synchronous_call():
+    transport = OpenAIOptimizer(None, model="fake", max_calls=1, async_client=object())
+    with pytest.raises(TypeError, match="asynchronous client only"):
+        transport([])
+    assert transport.calls == 0

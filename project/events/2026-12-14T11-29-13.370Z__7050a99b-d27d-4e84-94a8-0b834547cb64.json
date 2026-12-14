@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "event_id": "7050a99b-d27d-4e84-94a8-0b834547cb64",
+  "issue_id": "decision-flywheel-7695909f-ceed-40d7-b498-fd71b0569955",
+  "event_type": "issue_created",
+  "occurred_at": "2026-12-14T11:29:13.370Z",
+  "actor_id": "home",
+  "payload": {
+    "title": "Retraining task hung silently for 12 hours: every outbound call and the whole task get a deadline",
+    "description": "Run 405d7b6c (anth-us, machines-on-machines, shipped relevance). Task b22509d7 (12-13 18:38 ET) logged only catalog reads until 18:44:58 ET and was still RUNNING 12 hours later. Cause: the retraining optimizer was a synchronous OpenAI client called from async code (OptimizerAgent._reply_content_async falls back to the synchronous call), so a request that never completes held the whole event loop, and with it every asyncio timeout; the SDK timeout bounds each wait for bytes, not the call. The earlier failure (task dfc5454d, 14:24 ET) was OpenAI HTTP 400 context_length_exceeded from an unbounded briefing, fixed in #217, whose error type was not yet logged. Design: (1) retraining uses the async client only, awaited under a wall-clock deadline in OptimizerAgent (call_seconds, 20 minutes), a timeout fails like any failed request and prints retraining_optimizer_failed; a sync transport under a deadline runs in a worker thread. (2) Each optimizer request prints retraining_optimizer_request/response, so a quiet task shows what it waits on. (3) Whole-task deadline of 4 hours kept by a thread (it holds when the loop is blocked): records a failed history entry, prints retraining_failed, exits 1. Back-off stays the state's own (started stays set; next start counts the failure). Deadlined also covers classify. No fallbacks.",
+    "issue_type": "bug",
+    "status": "open",
+    "priority": 0,
+    "assignee": null,
+    "parent": null,
+    "labels": []
+  }
+}

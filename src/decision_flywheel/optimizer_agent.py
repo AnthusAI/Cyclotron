@@ -242,10 +242,22 @@ class OptimizerAgent:
     """Inject a completion callable; explicit application setup owns live clients."""
 
     def __init__(
-        self, complete: Callable[[list[dict[str, str]]], OptimizerReply], *, observer: Callable[[dict], None] | None = None
+        self,
+        complete: Callable[[list[dict[str, str]]], OptimizerReply],
+        *,
+        observer: Callable[[dict], None] | None = None,
+        call_seconds: float | None = None,
     ):
+        """``call_seconds`` is a wall-clock deadline for one awaited request, whatever the provider's own timeouts do.
+
+        A request past it fails like any other failed request (error type ``TimeoutError``). A synchronous transport
+        under a deadline runs in a worker thread, so the event loop stays free and the deadline can end the wait.
+        """
+        if call_seconds is not None and not call_seconds > 0:
+            raise ValueError("optimizer call deadline must be positive")
         self.complete = complete
         self.observer = observer or (lambda event: None)
+        self.call_seconds = call_seconds
 
     @property
     def briefing_chars(self) -> int | None:
@@ -360,11 +372,16 @@ class OptimizerAgent:
             raise self._failed(base, error) from None
         return self._replied(base, reply, started)
 
+    async def _in_thread(self, messages):
+        return await asyncio.to_thread(self.complete, messages)
+
     async def _reply_content_async(self, briefing: FeedbackBriefing) -> str:
         """Like the synchronous call, but awaits an asynchronous transport so the event loop stays free."""
         transport = self._async_transport()
         if transport is None:
-            return self._reply_content(briefing)  # synchronous transports behave exactly as before
+            if self.call_seconds is None:
+                return self._reply_content(briefing)  # synchronous transports behave exactly as before
+            transport = self._in_thread
         messages, base = self._request(briefing)
         started = perf_counter()
         # An application may lend the provider call a window (for example to
@@ -372,7 +389,8 @@ class OptimizerAgent:
         window = getattr(self, "call_window", None)
         try:
             async with window() if window is not None else nullcontext():
-                reply = await transport(messages)
+                async with asyncio.timeout(self.call_seconds):
+                    reply = await transport(messages)
         except OptimizationSuperseded as superseded:
             # The provider answered, but the state the call was made for changed meanwhile.
             self.observer(
