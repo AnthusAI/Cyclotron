@@ -223,6 +223,60 @@ def test_a_failed_async_call_is_recorded_like_a_failed_sync_call():
     assert events[-1]["kind"] == "optimizer-failed" and events[-1]["error_type"] == "ConnectionError"
 
 
+def test_an_async_call_past_its_deadline_fails_as_a_recorded_timeout():
+    import asyncio
+
+    events = []
+
+    async def complete(messages):
+        await asyncio.sleep(60)
+
+    agent = OptimizerAgent(complete, observer=lambda e: events.append(e), call_seconds=0.01)
+    with pytest.raises(RuntimeError, match="optimizer request failed"):
+        asyncio.run(agent.propose_async(_briefing()))
+    assert [e["kind"] for e in events] == ["optimizer-request", "optimizer-failed"]
+    assert events[-1]["error_type"] == "TimeoutError"
+
+
+def test_a_synchronous_call_under_a_deadline_leaves_the_loop_free_and_fails_when_it_hangs():
+    import asyncio
+    import threading
+
+    release, ticks = threading.Event(), []
+
+    def hung(messages):
+        release.wait(30)
+
+    async def scenario():
+        async def tick():
+            while True:
+                ticks.append(1)
+                await asyncio.sleep(0.005)
+
+        ticker = asyncio.create_task(tick())
+        try:
+            await OptimizerAgent(hung, call_seconds=0.1).propose_async(_briefing())
+        finally:
+            ticker.cancel()
+            release.set()
+
+    with pytest.raises(RuntimeError, match="optimizer request failed"):
+        asyncio.run(scenario())
+    assert len(ticks) > 3  # the event loop kept running while the call hung
+
+
+def test_a_synchronous_call_under_a_deadline_still_returns_its_reply():
+    import asyncio
+
+    agent = OptimizerAgent(lambda messages: OptimizerReply('{"rubric":"x"}', "m"), call_seconds=5)
+    assert asyncio.run(agent.propose_async(_briefing())) == {"rubric": "x"}
+
+
+def test_a_call_deadline_must_be_positive():
+    with pytest.raises(ValueError, match="deadline"):
+        OptimizerAgent(lambda messages: None, call_seconds=0)
+
+
 def test_optimizers_without_async_methods_are_called_synchronously():
     import asyncio
 

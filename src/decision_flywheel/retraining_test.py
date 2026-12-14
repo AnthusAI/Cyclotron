@@ -24,12 +24,19 @@ from .retraining import (
     look_up_older_decisions,
     may_start,
     optimizer_transport,
+    record_failure,
     refresh_votes,
     retrain,
+    run_within,
 )
 
 identity = account_sessions_test.identity
 SETTINGS = {"cluster": "cluster", "task_definition": "task", "subnets": ["subnet-1"], "principal": ROLE}
+
+
+OPENAI = SimpleNamespace(
+    OpenAI=lambda **kwargs: SimpleNamespace(**kwargs), AsyncOpenAI=lambda **kwargs: SimpleNamespace(asynchronous=True, **kwargs)
+)
 
 
 class SameProvider(Model):
@@ -159,7 +166,7 @@ def test_nothing_starts_while_an_adoption_is_waiting():
 
 def test_the_optimizer_is_keyed_from_openais_own_secret_never_the_decision_models(monkeypatch):
     read = []
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=lambda **kwargs: SimpleNamespace(**kwargs)))
+    monkeypatch.setitem(sys.modules, "openai", OPENAI)
 
     class Secrets:
         def get_secret_value(self, SecretId):
@@ -168,11 +175,12 @@ def test_the_optimizer_is_keyed_from_openais_own_secret_never_the_decision_model
 
     transport = optimizer_transport(lambda: Secrets(), environ={})
     assert read == ["cyclotron/providers/openai-optimizer"]
-    assert transport.client.api_key == KEY
+    assert transport.client is None and transport.async_client.api_key == KEY and transport.async_client.asynchronous
+    assert hasattr(transport, "acomplete")  # the task awaits the provider, so a deadline can end the wait
 
 
 def test_the_optimizer_can_be_configured_for_workload_identity_and_then_reads_no_secret(monkeypatch):
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=lambda **kwargs: SimpleNamespace(**kwargs)))
+    monkeypatch.setitem(sys.modules, "openai", OPENAI)
     audiences = []
 
     class Sts:
@@ -189,8 +197,8 @@ def test_the_optimizer_can_be_configured_for_workload_identity_and_then_reads_no
         "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
     }
     transport = optimizer_transport(secrets, lambda: Sts(), environ=environ)
-    assert transport.client.workload_identity["provider"]["get_token"]() == "a.b.c"
-    assert audiences == [["https://api.openai.com/v1"]] * 2 and not hasattr(transport.client, "api_key")
+    assert transport.async_client.workload_identity["provider"]["get_token"]() == "a.b.c"
+    assert audiences == [["https://api.openai.com/v1"]] * 2 and not hasattr(transport.async_client, "api_key")
 
 
 def test_a_hung_model_call_fails_instead_of_holding_the_task_open():
@@ -420,11 +428,12 @@ def test_the_openai_optimizer_declares_a_briefing_budget_inside_the_providers_li
     assert budget < INPUT_TOKEN_LIMIT * 2
 
 
-def test_a_failed_optimizer_request_is_printed_to_the_task_log_without_its_message(capsys):
-    from .retraining import log_optimizer_failure
+def test_optimizer_requests_are_printed_to_the_task_log_without_their_text(capsys):
+    from .retraining import log_optimizer_event
 
-    log_optimizer_failure({"kind": "optimizer-request", "messages": ["private"]})
-    log_optimizer_failure(
+    log_optimizer_event({"kind": "optimizer-request", "messages": [{"content": "private"}], "requested_model": "gpt-6-luna"})
+    log_optimizer_event({"kind": "optimizer-response", "latency_ms": 1234.6, "usage": {"total_tokens": 9}, "content": "private"})
+    log_optimizer_event(
         {
             "kind": "optimizer-failed",
             "error_type": "BadRequestError",
@@ -434,12 +443,83 @@ def test_a_failed_optimizer_request_is_printed_to_the_task_log_without_its_messa
             "messages": ["private"],
         }
     )
-    lines = capsys.readouterr().out.strip().splitlines()
-    assert len(lines) == 1
-    assert json.loads(lines[0]) == {
-        "event": "retraining_optimizer_failed",
-        "error_type": "BadRequestError",
-        "error_code": "context_length_exceeded",
-        "status_code": 400,
-        "requested_model": "gpt-6-luna",
-    }
+    log_optimizer_event({"kind": "something-else", "content": "private"})
+    lines = [json.loads(line) for line in capsys.readouterr().out.strip().splitlines()]
+    assert lines == [
+        {"event": "retraining_optimizer_request", "chars": 7, "requested_model": "gpt-6-luna"},
+        {"event": "retraining_optimizer_response", "latency_ms": 1235, "usage": {"total_tokens": 9}},
+        {
+            "event": "retraining_optimizer_failed",
+            "error_type": "BadRequestError",
+            "error_code": "context_length_exceeded",
+            "status_code": 400,
+            "requested_model": "gpt-6-luna",
+        },
+    ]
+
+
+def test_a_hung_optimizer_ends_the_learning_with_a_failure_instead_of_holding_the_task(identity, monkeypatch, tmp_path):
+    worker, *_, target, _, _ = prepared(identity, monkeypatch, 24)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+
+    class Hung:
+        async def __call__(self, messages):
+            await asyncio.sleep(60)
+
+    with pytest.raises(RuntimeError, match="optimizer request failed"):
+        retrain(
+            worker,
+            target,
+            model=SameProvider(),
+            optimizer=OptimizerAgent(Hung(), call_seconds=0.05),
+            principal=ROLE,
+            directory=tmp_path,
+        )
+
+
+def test_a_task_that_never_returns_records_a_failure_and_leaves_at_its_deadline():
+    import threading
+
+    recorded, left, finished = [], [], threading.Event()
+    release = threading.Event()
+
+    def leave(status):
+        left.append(status)
+        finished.set()
+        release.set()
+
+    def hung():
+        release.wait(30)
+
+    run_within(0.05, hung, recorded.append, leave=leave)
+    assert finished.wait(5)
+    assert recorded == [{"error_type": "RunDeadlineExceeded", "seconds": 0.05}] and left == [1]
+
+
+def test_a_task_that_fails_records_the_failure_and_raises_it_again():
+    recorded = []
+
+    def broken():
+        raise RuntimeError("optimizer request failed; see the recorded error type")
+
+    with pytest.raises(RuntimeError):
+        run_within(60, broken, recorded.append, leave=lambda status: pytest.fail("must not leave"))
+    assert recorded == [{"error_type": "RuntimeError"}]
+
+
+def test_a_task_that_finishes_in_time_records_nothing():
+    recorded = []
+    run_within(60, lambda: None, recorded.append, leave=lambda status: pytest.fail("must not leave"))
+    assert recorded == []
+
+
+def test_a_recorded_failure_reaches_the_runs_history_and_keeps_the_backoff(identity, monkeypatch, capsys):
+    worker, _, _, account, _, target, *_ = prepared(identity, monkeypatch, 24)
+    check_run(worker, target, Ecs(), SETTINGS)
+    before = RetrainingState(worker, account, target.run_id).read().value
+    record_failure(worker, target, {"error_type": "TimeoutError"})
+    after = RetrainingState(worker, account, target.run_id).read().value
+    assert after["history"][-1]["adoption"] == "failed" and after["history"][-1]["error"] == {"error_type": "TimeoutError"}
+    assert (after["started"], after["failures"], after["pending"]) == (before["started"], before["failures"], None)
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["event"] == "retraining_failed"

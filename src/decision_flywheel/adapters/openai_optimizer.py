@@ -23,6 +23,7 @@ class OpenAIOptimizer:
             raise ValueError("optimizer max_calls must be positive")
         self.client, self.model, self.max_calls, self.calls = client, model, max_calls, 0
         # With an async client the agent awaits acomplete, so the event loop stays free during the call.
+        # A caller that only awaits (the retraining task) passes ``client=None``.
         self.async_client = async_client
         if async_client is not None:
             self.acomplete = self._acomplete
@@ -47,6 +48,8 @@ class OpenAIOptimizer:
         self.calls += 1
 
     def __call__(self, messages):
+        if self.client is None:
+            raise TypeError("this optimizer was built with an asynchronous client only; await acomplete")
         self._reserve()
         response = self.client.chat.completions.create(
             model=self.model, messages=messages, response_format={"type": "json_object"}, store=False

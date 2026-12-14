@@ -10,6 +10,7 @@ import asyncio
 import json
 import os
 import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -30,7 +31,10 @@ from .vote_examples import Vote
 CHECK_EVENT = "retraining-check"
 OPTIMIZER_MODEL = "gpt-6-luna"
 MODEL_CALL_SECONDS = 120
-OPTIMIZER_CALL_SECONDS = 300
+OPTIMIZER_CALL_SECONDS = 300  # The HTTP client's limit on each wait for the provider; it does not bound a whole call.
+OPTIMIZER_DEADLINE_SECONDS = 1200  # One optimizer request, wall clock, however the provider or the network behaves.
+RUN_SECONDS = 4 * 3600  # The whole task. Past it the task records a failure and exits, so none can sit silent for hours.
+FAILURE_RECORD_SECONDS = 120  # What the deadline allows the failure's own recording before the process exits anyway.
 RETRY_AFTER_SECONDS = 900
 MAX_RETRY_AFTER_SECONDS = 86400  # A failing task is tried again at least daily, so a fix that lands is picked up within a day.
 LOOKUP_SECONDS = 600  # Of a check's 900. The next check carries on from where this one stopped.
@@ -315,9 +319,15 @@ class Deadlined:
         return getattr(self._model, name)
 
     async def classify_many(self, *args, **kwargs):
+        return await self._within(self._model.classify_many, args, kwargs)
+
+    async def classify(self, *args, **kwargs):
+        return await self._within(self._model.classify, args, kwargs)
+
+    async def _within(self, call, args, kwargs):
         self.requests += 1
         async with asyncio.timeout(self._seconds):
-            return await self._model.classify_many(*args, **kwargs)
+            return await call(*args, **kwargs)
 
 
 def definition_of(config):
@@ -464,32 +474,78 @@ def optimizer_transport(secrets_client_factory, sts_client_factory=None, environ
     ``stored_key`` (the default) reads OpenAI's own secret, never the decision model's; ``workload_identity``
     exchanges a short-lived AWS web identity token. A failure in the chosen mode is raised, not retried in the other.
     """
+    from openai import AsyncOpenAI
+
     from .adapters.openai_optimizer import OpenAIOptimizer
     from .provider_credentials import OPTIMIZER_SECRET_NAME, OpenAIAuth, build_openai_client
 
+    # Only the asynchronous client: the task awaits the provider under a deadline, and a synchronous call would hold
+    # the event loop, and with it every other deadline, until the provider answered.
     client = build_openai_client(
         OpenAIAuth.from_environment(os.environ if environ is None else environ),
         secrets_client_factory=secrets_client_factory,
         sts_client_factory=sts_client_factory,
         secret_name=OPTIMIZER_SECRET_NAME,
+        openai_factory=AsyncOpenAI,
         max_retries=0,
         timeout=OPTIMIZER_CALL_SECONDS,
     )
-    return OpenAIOptimizer(client, model=OPTIMIZER_MODEL, max_calls=1000)
+    return OpenAIOptimizer(None, model=OPTIMIZER_MODEL, max_calls=1000, async_client=client)
 
 
-def log_optimizer_failure(event):
-    """The task's log is the only durable place a failed optimizer request is visible: its local store is discarded."""
-    if event.get("kind") == "optimizer-failed":
-        print(
-            json.dumps(
-                {
-                    "event": "retraining_optimizer_failed",
-                    **{k: event[k] for k in ("error_type", "error_code", "status_code", "requested_model") if k in event},
-                }
-            ),
-            flush=True,
-        )
+def log_optimizer_event(event):
+    """The task's log is the only durable place an optimizer request is visible: its local store is discarded.
+
+    Each request is logged as it starts and as it ends, so a task that goes quiet shows which request it is waiting on.
+    Never the message of a failure, nor any briefing text.
+    """
+    kind = event.get("kind")
+    if kind == "optimizer-request":
+        size = sum(len(message["content"]) for message in event["messages"])
+        row = {"event": "retraining_optimizer_request", "chars": size, "requested_model": event.get("requested_model")}
+    elif kind == "optimizer-response":
+        row = {"event": "retraining_optimizer_response", "latency_ms": round(event["latency_ms"]), "usage": event["usage"]}
+    elif kind == "optimizer-failed":
+        keys = ("error_type", "error_code", "status_code", "requested_model")
+        row = {"event": "retraining_optimizer_failed", **{k: event[k] for k in keys if k in event}}
+    else:
+        return
+    print(json.dumps(row), flush=True)
+
+
+def record_failure(runtime, target, failure):
+    """Put a task's failure in the run's history, where the console reads it. The back-off is the state's own: ``started``
+    stays set, so the next start counts this failure and waits."""
+    entry = {"adoption": "failed", "error": failure, "at": datetime.now(timezone.utc).isoformat()}
+    RetrainingState(runtime, target.account_id, target.run_id).change(lambda value: value["history"].append(entry))
+    print(json.dumps({"event": "retraining_failed", "run": target.run_id, **failure}), flush=True)
+
+
+def run_within(seconds, work, on_failure, *, leave=os._exit):
+    """Run ``work`` so that it cannot end silently: an error, or ``seconds`` passing, is handed to ``on_failure``.
+
+    The deadline is kept by a thread, so it holds when the work is stuck in a call that never returns, which no
+    timeout inside the event loop can interrupt. Past it the process leaves with status 1, because the stuck call
+    cannot be cancelled. An error ends the work with the error raised again, after it is recorded.
+    """
+
+    def expired():
+        recorder = threading.Thread(target=on_failure, args=({"error_type": "RunDeadlineExceeded", "seconds": seconds},))
+        recorder.daemon = True
+        recorder.start()
+        recorder.join(FAILURE_RECORD_SECONDS)
+        leave(1)
+
+    timer = threading.Timer(seconds, expired)
+    timer.daemon = True
+    timer.start()
+    try:
+        work()
+    except BaseException as error:
+        timer.cancel()
+        on_failure({"error_type": type(error).__name__})
+        raise
+    timer.cancel()
 
 
 def main():
@@ -511,16 +567,20 @@ def main():
             "sts", region_name=host.config.region, endpoint_url=f"https://sts.{host.config.region}.amazonaws.com"
         ),
     )
-    with tempfile.TemporaryDirectory() as directory:
-        retrain(
-            host,
-            target,
-            model=Deadlined(model, MODEL_CALL_SECONDS),
-            optimizer=OptimizerAgent(transport, observer=log_optimizer_failure),
-            transport=transport,
-            principal=os.environ["CYCLOTRON_RETRAIN_ROLE_ARN"],
-            directory=directory,
-        )
+
+    def work():
+        with tempfile.TemporaryDirectory() as directory:
+            retrain(
+                host,
+                target,
+                model=Deadlined(model, MODEL_CALL_SECONDS),
+                optimizer=OptimizerAgent(transport, observer=log_optimizer_event, call_seconds=OPTIMIZER_DEADLINE_SECONDS),
+                transport=transport,
+                principal=os.environ["CYCLOTRON_RETRAIN_ROLE_ARN"],
+                directory=directory,
+            )
+
+    run_within(RUN_SECONDS, work, lambda failure: record_failure(host, target, failure))
 
 
 if __name__ == "__main__":
