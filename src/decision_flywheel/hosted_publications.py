@@ -48,6 +48,11 @@ ADOPTION_FAILED = "the iteration could not be adopted, so the live versions did 
 # A decision whose provider call failed is tried again when the same item is sent again, up to this many
 # attempts in all. A success is kept and never paid for twice; the limit stops an item that always fails.
 FAILED_DECISION_ATTEMPTS = 3
+STATUS_SECONDS = 120
+STATUS_STALLED = (
+    "the engine's status could not be read in time after the decision was made, so the receipt was not completed; "
+    "send the item again and the recorded decision is returned"
+)
 PROVIDER_FAILED = "the decision model call failed, so no decision was returned; send the item again to retry it"
 ENGINE_BUSY = (
     "another worker still owns this decision engine and did not let go before this decision ran out of time; "
@@ -593,13 +598,23 @@ class PublicationCommandRuntime:
             # what it holds in memory before the receipt, keeping ownership; one opened for this job alone
             # publishes it with its release, in one commit per output.
             decision_phases.phase("status_snapshot")
-            async with engine.execution(execution_guard=fresh):
-                if shared:
-                    snapshots = {name: await lab.command(actor, name, "status", {}) for name in publications}
-                else:
-                    snapshots = await lab.command(actor, publication, "status", {})
-                if kept:
-                    engine.flush()
+            try:
+                # Waiting for the engine's lock and reading its status are awaited: one that never finishes fails here,
+                # with the step named in the log, instead of holding the run's queue until the worker's watchdog.
+                async with asyncio.timeout(STATUS_SECONDS):
+                    async with engine.execution(execution_guard=fresh):
+                        decision_phases.phase("execution_entered")
+                        snapshots = {}
+                        for name in publications if shared else [publication]:
+                            snapshots[name] = await lab.command(actor, name, "status", {})
+                            decision_phases.phase("status_read", output=name)
+                        if not shared:
+                            snapshots = snapshots[publication]
+                        if kept:
+                            engine.flush()
+            except TimeoutError:
+                print("decision_status_timeout")  # no job content
+                raise CommandRefused("source_refused", STATUS_STALLED) from None
             return result, snapshots
 
         def open_engine():
