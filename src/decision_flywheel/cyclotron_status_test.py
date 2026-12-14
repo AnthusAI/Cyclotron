@@ -435,3 +435,28 @@ def test_a_fold_kept_in_keyed_rows_with_only_its_window_recalls_an_older_review_
         resumed.feed(event)
     assert resumed.status(window=3, now=now, **FIXED) == build(events + later, window=3, now=now)
     assert resumed.status(window=6, now=now, **FIXED) == build(events + later, window=6, now=now)
+
+
+def test_a_status_fold_saved_before_the_context_field_existed_is_still_the_fold_for_the_same_classifier(tmp_path):
+    import hashlib
+
+    from .cyclotron_status import _plain, initial_snapshot
+
+    wheel = DecisionFlywheel(tmp_path / "wheel.sqlite", ClassifierConfig(TASK), FakeModel())
+    snapshot = initial_snapshot(wheel)
+    wheel.close()
+    assert snapshot["config"]["context_field"] is None  # the field exists on the dataclass now
+    legacy = json.loads(json.dumps(snapshot, sort_keys=True))
+    del legacy["config"]["context_field"]  # what the snapshot was when the fold was saved
+    labels = list(TASK.labels)
+    origin = lambda start: hashlib.sha256(json.dumps([labels, start], sort_keys=True).encode()).hexdigest()  # noqa: E731
+    assert origin(_plain(snapshot)) == origin(legacy)
+
+
+def test_a_context_field_that_is_set_is_part_of_the_snapshot():
+    from .cyclotron_status import _plain
+
+    assert _plain({"config": {"context_field": "clusters", "rubric": "r"}}) == {
+        "config": {"context_field": "clusters", "rubric": "r"}
+    }
+    assert _plain({"config": {"context_field": None, "rubric": "r"}}) == {"config": {"rubric": "r"}}
