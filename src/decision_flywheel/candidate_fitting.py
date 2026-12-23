@@ -3,6 +3,7 @@
 from dataclasses import asdict
 from datetime import datetime, timezone
 
+from .bounded_answers import answers_for
 from .feedback import LABEL_SOURCE_VETTED, Feature, FeedbackItem
 from .head import HeadRow, fit_learned_head
 
@@ -28,8 +29,8 @@ async def fit_candidate(
         return FittedClassifier(config, training_evidence=wheel._evidence(training), validation_status=validation_status), {}
     now = now or datetime.now(timezone.utc)
     rows, observations, dependencies = [], {task.name: [] for task in config.tasks}, []
-    for row in training:
-        batch = await wheel._answers(config, row.item, training, now)
+    batches = await answers_for(wheel, config, [row.item for row in training], training, now, phase="fit")
+    for row, batch in zip(training, batches):
         dependencies.append(wheel.answer_dependency(config, row.item, training, now))
         for task in config.tasks:
             observations[task.name].append((row.label, batch.answers[task.name].probabilities))

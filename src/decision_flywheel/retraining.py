@@ -454,7 +454,7 @@ def retrain(runtime, target, *, model, optimizer, principal, directory, transpor
         "reason": result.get("reason"),
         "calls": {"decision": getattr(model, "requests", None), "optimizer": getattr(transport, "calls", None)},
     }
-    print(json.dumps({"event": "retraining_learned", "run": target.run_id, "accepted": result["record"] is not None}))
+    print(json.dumps({"event": "retraining_learned", "run": target.run_id, "accepted": result["record"] is not None, "calls": summary["calls"]}), flush=True)
     if result["record"] is None:
 
         def refused(value):
