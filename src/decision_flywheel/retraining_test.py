@@ -414,8 +414,7 @@ class ScriptedRootCauseTransport:
 
 
 def test_a_retrain_hands_the_prompt_writer_topics_of_why_decisions_and_votes_differ(identity, monkeypatch, tmp_path):
-    pytest.importorskip("biblicus.analysis.reinforcement_memory")
-    from biblicus.analysis.reinforcement_memory import hash_embedder
+    numpy = pytest.importorskip("numpy")
 
     from .retraining_root_cause import OpenAIRootCause, RootCauseSettings
 
@@ -423,7 +422,11 @@ def test_a_retrain_hands_the_prompt_writer_topics_of_why_decisions_and_votes_dif
     check_run(worker, target, Ecs(), SETTINGS)
     monkeypatch.undo()
     transport = ScriptedRootCauseTransport()
-    root_cause = OpenAIRootCause(transport, hash_embedder(), RootCauseSettings(maximum_per_quadrant=5, maximum_calls=60))
+    root_cause = OpenAIRootCause(
+        transport,
+        lambda texts: numpy.array([[len(text) % 7, len(text) % 5, 1.0] for text in texts]),
+        RootCauseSettings(maximum_per_quadrant=5, maximum_calls=60),
+    )
     RecordingLuna.briefings_with_root_causes = 0
     summary = retrain(
         worker,
@@ -434,7 +437,9 @@ def test_a_retrain_hands_the_prompt_writer_topics_of_why_decisions_and_votes_dif
         directory=tmp_path,
         root_cause=root_cause,
     )
-    assert sum(summary["rootCauses"]["alpha"].values()) == 24
+    ran = summary["rootCauses"]["alpha"]
+    assert ran["status"] == "ran" and sum(ran["confusion"].values()) == 24
+    assert 0 < ran["embeddingCalls"] <= 20 and ran["estimatedCostDollars"] >= 0
     assert 0 < transport.calls <= 60
     assert RecordingLuna.briefings_with_root_causes > 0
 
@@ -457,5 +462,21 @@ def test_a_failing_root_cause_step_does_not_fail_the_retrain(identity, monkeypat
         directory=tmp_path,
         root_cause=Broken(),
     )
-    assert summary["rootCauses"] == {}
+    assert summary["rootCauses"]["alpha"] == {"status": "failed", "reason": "RuntimeError"}
     assert summary["report"]["alpha"]["acceptance"]["accepted"]
+
+
+def test_a_retrain_without_the_step_says_why_it_was_skipped(identity, monkeypatch, tmp_path):
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+    summary = retrain(
+        worker,
+        target,
+        model=SameProvider(),
+        optimizer=OptimizerAgent(Luna()),
+        principal=ROLE,
+        directory=tmp_path,
+        root_cause_skipped_reason="numpy is not in the package",
+    )
+    assert summary["rootCauses"]["alpha"] == {"status": "skipped", "reason": "numpy is not in the package"}

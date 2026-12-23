@@ -405,7 +405,18 @@ def submit_adoption(runtime, target, iteration, *, principal):
     return store.enqueue_authorized_command(target.run_id, "retrain:" + iteration["id"], WRITTEN, command, actor)
 
 
-def retrain(runtime, target, *, model, optimizer, principal, directory, transport=None, root_cause=None):
+def retrain(
+    runtime,
+    target,
+    *,
+    model,
+    optimizer,
+    principal,
+    directory,
+    transport=None,
+    root_cause=None,
+    root_cause_skipped_reason="not configured",
+):
     """One task's whole job. Writes the result to the state, including when nothing was accepted."""
     store = runtime.console(target.account_id)
     config = store.run(target.run_id)["config"]
@@ -416,13 +427,15 @@ def retrain(runtime, target, *, model, optimizer, principal, directory, transpor
     votes = full_votes(store, config["item_list_id"], current)
     definition, rubrics = definition_of(config)
     priming, parent, live = live_store(runtime, target.account_id, config)
-    root_causes = (
-        asyncio.run(
+    if root_cause is None:
+        root_causes, root_cause_record = (
+            {},
+            {output: {"status": "skipped", "reason": root_cause_skipped_reason} for output in due},
+        )
+    else:
+        root_causes, root_cause_record = asyncio.run(
             root_causes_for_due_outputs(root_cause, due, votes, current["votes"], {s.id: s for s in definition.classifiers})
         )
-        if root_cause is not None
-        else {}
-    )
     plan = IterationPlan(
         identity=str(uuid4()),
         definition=definition,
@@ -442,7 +455,7 @@ def retrain(runtime, target, *, model, optimizer, principal, directory, transpor
         "siblings": result.get("siblings", {}),
         "reason": result.get("reason"),
         "calls": {"decision": getattr(model, "requests", None), "optimizer": getattr(transport, "calls", None)},
-        "rootCauses": {output: row["confusion"] for output, row in root_causes.items()},
+        "rootCauses": root_cause_record,
     }
     print(json.dumps({"event": "retraining_learned", "run": target.run_id, "accepted": result["record"] is not None}))
     if result["record"] is None:
@@ -482,13 +495,16 @@ def optimizer_transport(secrets_client_factory):
 
 
 def openai_root_cause(transport):
-    """The root cause step, or None where Biblicus is not installed in the task's image."""
+    """The root cause step, or None and the reason where the task's package has no numpy.
+
+    Embeddings come from OpenAI, not a local model: a local model means torch and sentence-transformers, hundreds of
+    megabytes in a package that is deliberately small. The step is capped at 20 embedding calls (see RootCauseSettings).
+    """
     try:
-        from biblicus.analysis.reinforcement_memory import EmbedFn  # noqa: F401
+        import numpy
     except ModuleNotFoundError:
-        print(json.dumps({"event": "root_cause_unavailable"}), flush=True)
-        return None
-    import numpy
+        print(json.dumps({"event": "root_cause_unavailable", "reason": "numpy is not in the package"}), flush=True)
+        return None, "numpy is not in the package"
 
     from .retraining_root_cause import OpenAIRootCause
 
@@ -496,7 +512,7 @@ def openai_root_cause(transport):
         reply = transport.client.embeddings.create(model="text-embedding-3-small", input=list(texts), dimensions=384)
         return numpy.array([row.embedding for row in reply.data])
 
-    return OpenAIRootCause(transport, embed)
+    return OpenAIRootCause(transport, embed), None
 
 
 def main():
@@ -513,10 +529,12 @@ def main():
 
     transport = optimizer_transport(lambda: get_session().create_client("secretsmanager", region_name=host.config.region))
     with tempfile.TemporaryDirectory() as directory:
+        root_cause, skipped_reason = openai_root_cause(transport)
         retrain(
             host,
             target,
-            root_cause=openai_root_cause(transport),
+            root_cause=root_cause,
+            root_cause_skipped_reason=skipped_reason,
             model=Deadlined(model, MODEL_CALL_SECONDS),
             optimizer=OptimizerAgent(transport),
             transport=transport,

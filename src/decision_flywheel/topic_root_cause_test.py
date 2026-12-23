@@ -123,3 +123,24 @@ def test_each_quadrant_is_clustered_on_its_own(tmp_path):
     assert all(
         topic["quadrant"] in {"true_positive", "false_positive", "false_negative", "true_negative"} for topic in report["topics"]
     )
+
+
+def test_k_means_topics_separate_two_themes_and_count_two_calls_per_topic():
+    numpy = pytest.importorskip("numpy")
+    from .topic_root_cause import k_means_topic_model
+
+    budget = CallBudget(100)
+
+    def embed(texts):
+        return numpy.array(
+            [[1.0, 0.05 * index] if "release" in text else [0.05 * index, 1.0] for index, text in enumerate(texts)]
+        )
+
+    rows = [{"item_id": f"r{i}", "explanation": f"standalone release notes {i}"} for i in range(10)] + [
+        {"item_id": f"p{i}", "explanation": f"hobby project entry {i}"} for i in range(10)
+    ]
+    topics = k_means_topic_model(embed, lambda keywords, exemplars: "topic", lambda label, exemplars: "cause", budget)(rows)
+    groups = [{item_id[0] for item_id in topic["item_ids"]} for topic in topics]
+    assert all(len(group) == 1 for group in groups) and {"r", "p"} <= set().union(*groups)
+    assert 15 <= sum(topic["member_count"] for topic in topics) <= 20
+    assert budget.calls_made == 2 * len(topics)

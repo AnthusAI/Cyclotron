@@ -7,6 +7,7 @@
 # Installed with --no-deps, so this file IS the dependency closure; update it
 # deliberately and re-run the build to review the change.
 # openai and the four packages only it needs are for the retraining task's optimizer; only that task imports it.
+# numpy is for the retraining task's root cause clustering; only that task imports it.
 annotated-doc==0.0.5
 annotated-types==0.8.0
 anyio==4.15.1
@@ -32,6 +33,7 @@ jmespath==1.1.0
 jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
 mangum==0.19.0
+numpy==2.3.2
 openai==2.54.0
 openpyxl==3.1.5
 opentelemetry-api==1.45.1

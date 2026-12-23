@@ -140,18 +140,85 @@ async def run_topic_analysis(
     }
 
 
+def counted_calls(budget, function):
+    def call(*arguments):
+        budget.spend()
+        return function(*arguments)
+
+    return call
+
+
+def _unit_rows(matrix):
+    import numpy
+
+    norms = numpy.linalg.norm(matrix, axis=1, keepdims=True)
+    return matrix / numpy.where(norms == 0, 1, norms)
+
+
+def _spherical_k_means(vectors, cluster_count, seed, rounds=25):
+    import numpy
+
+    random = numpy.random.default_rng(seed)
+    centers = [vectors[random.integers(len(vectors))]]
+    while len(centers) < cluster_count:
+        distance = 1 - numpy.max(vectors @ numpy.array(centers).T, axis=1)
+        total = distance.sum()
+        weights = distance / total if total > 0 else None
+        centers.append(vectors[random.choice(len(vectors), p=weights)])
+    centers = numpy.array(centers)
+    assignments = numpy.argmax(vectors @ centers.T, axis=1)
+    for _ in range(rounds):
+        for index in range(cluster_count):
+            members = vectors[assignments == index]
+            if len(members):
+                centers[index] = _unit_rows(members.mean(axis=0, keepdims=True))[0]
+        updated = numpy.argmax(vectors @ centers.T, axis=1)
+        if (updated == assignments).all():
+            break
+        assignments = updated
+    return assignments, centers
+
+
+def k_means_topic_model(embed, label, explain_cause, budget, maximum_topics=8, minimum_topic_size=3, seed=0):
+    """Topics from numpy alone: embed the explanations, cluster them on the unit sphere, then one label call and one
+    cause call per topic. Clusters smaller than ``minimum_topic_size`` are left out as noise, as Biblicus does."""
+    import numpy
+
+    label, explain_cause = counted_calls(budget, label), counted_calls(budget, explain_cause)
+
+    def model(rows):
+        if len(rows) < minimum_topic_size:
+            return []
+        texts = [row["explanation"] for row in rows]
+        vectors = _unit_rows(numpy.asarray(embed(texts), dtype=float))
+        cluster_count = max(1, min(maximum_topics, len(rows) // (minimum_topic_size + 2)))
+        assignments, centers = _spherical_k_means(vectors, cluster_count, seed)
+        topics = []
+        for index in range(cluster_count):
+            members = numpy.flatnonzero(assignments == index)
+            if len(members) < minimum_topic_size:
+                continue
+            closest = members[numpy.argsort(-(vectors[members] @ centers[index]))]
+            exemplars = [texts[position] for position in closest]
+            topic_label = label([], exemplars[:5])
+            topics.append(
+                {
+                    "label": topic_label,
+                    "cause": explain_cause(topic_label, exemplars[:6]),
+                    "item_ids": [rows[position]["item_id"] for position in closest],
+                    "member_count": len(members),
+                }
+            )
+        return topics
+
+    return model
+
+
 def biblicus_topic_model(embed, label, explain_cause, budget, group_id="root-cause", minimum_topic_size=3):
     """Adapts Biblicus ReinforcementMemory: its own clustering, one label call and one cause call per topic, no per-item cause calls. ``explain_cause`` takes the topic label and its exemplar explanations."""
     import tempfile
 
     from biblicus.analysis.reinforcement_memory import LocalVectorStore, ReinforcementMemory, TimestampedText
-
-    def counted(function):
-        def call(*arguments):
-            budget.spend()
-            return function(*arguments)
-
-        return call
 
     def model(rows):
         with tempfile.TemporaryDirectory() as directory:
@@ -159,7 +226,7 @@ def biblicus_topic_model(embed, label, explain_cause, budget, group_id="root-cau
                 data_dir=directory,
                 vector_store=LocalVectorStore(store_dir=directory),
                 embed=embed,
-                label=counted(label),
+                label=counted_calls(budget, label),
                 min_topic_size=minimum_topic_size,
                 max_exemplars=100000,
             )
@@ -175,7 +242,7 @@ def biblicus_topic_model(embed, label, explain_cause, budget, group_id="root-cau
         return [
             {
                 "label": topic.label,
-                "cause": counted(explain_cause)(topic.label, [exemplar.text for exemplar in topic.exemplars[:6]]),
+                "cause": counted_calls(budget, explain_cause)(topic.label, [exemplar.text for exemplar in topic.exemplars[:6]]),
                 "item_ids": [exemplar.text_id for exemplar in topic.exemplars],
                 "member_count": topic.member_count,
             }
