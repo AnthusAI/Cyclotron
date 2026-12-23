@@ -26,6 +26,7 @@ from .machine_access import MachineActor
 from .optimizer_agent import DisabledOptimizer
 from .priming_context import catalog_priming, decode_priming
 from .prospectus_accounts import AccountAccessDenied, ProspectusUnavailable, VerifiedAccountSession
+from .provider_failures import account_level, status_of
 from .publication_lab import (
     CONTRACT,
     DECISION_CONTRACT,
@@ -47,6 +48,11 @@ ADOPTION_FAILED = "the iteration could not be adopted, so the live versions did 
 # A decision whose provider call failed is tried again when the same item is sent again, up to this many
 # attempts in all. A success is kept and never paid for twice; the limit stops an item that always fails.
 FAILED_DECISION_ATTEMPTS = 3
+STATUS_SECONDS = 120
+STATUS_STALLED = (
+    "the engine's status could not be read in time after the decision was made, so the receipt was not completed; "
+    "send the item again and the recorded decision is returned"
+)
 PROVIDER_FAILED = "the decision model call failed, so no decision was returned; send the item again to retry it"
 ENGINE_BUSY = (
     "another worker still owns this decision engine and did not let go before this decision ran out of time; "
@@ -129,7 +135,7 @@ def targets_from_environment(environment):
                 if (
                     not isinstance(row, dict)
                     or not {key, "outputs", "revision"} <= set(row)
-                    or set(row) - {key, "outputs", "revision", "priming"}
+                    or set(row) - {key, "outputs", "revision", "priming", "contextField"}
                     or not isinstance(row["outputs"], list)
                 ):
                     raise ValueError()
@@ -147,6 +153,7 @@ def targets_from_environment(environment):
                         tuple(row["outputs"]),
                         row["revision"],
                         priming["listId"] if priming else None,
+                        row.get("contextField"),
                     )
                 )
             result.append(
@@ -591,13 +598,23 @@ class PublicationCommandRuntime:
             # what it holds in memory before the receipt, keeping ownership; one opened for this job alone
             # publishes it with its release, in one commit per output.
             decision_phases.phase("status_snapshot")
-            async with engine.execution(execution_guard=fresh):
-                if shared:
-                    snapshots = {name: await lab.command(actor, name, "status", {}) for name in publications}
-                else:
-                    snapshots = await lab.command(actor, publication, "status", {})
-                if kept:
-                    engine.flush()
+            try:
+                # Waiting for the engine's lock and reading its status are awaited: one that never finishes fails here,
+                # with the step named in the log, instead of holding the run's queue until the worker's watchdog.
+                async with asyncio.timeout(STATUS_SECONDS):
+                    async with engine.execution(execution_guard=fresh):
+                        decision_phases.phase("execution_entered")
+                        snapshots = {}
+                        for name in publications if shared else [publication]:
+                            snapshots[name] = await lab.command(actor, name, "status", {})
+                            decision_phases.phase("status_read", output=name)
+                        if not shared:
+                            snapshots = snapshots[publication]
+                        if kept:
+                            engine.flush()
+            except TimeoutError:
+                print("decision_status_timeout")  # no job content
+                raise CommandRefused("source_refused", STATUS_STALLED) from None
             return result, snapshots
 
         def open_engine():
@@ -617,6 +634,7 @@ class PublicationCommandRuntime:
                 seed_rubrics=rubrics,
                 max_requests=None,
                 failed_decision_attempts=FAILED_DECISION_ATTEMPTS,
+                context_fields={output: b.context_field for b in target.bindings if b.context_field for output in b.outputs},
             )
             return SimpleNamespace(engine=engine, model=bound, close=engine.close)
 
@@ -670,8 +688,17 @@ class DecisionModel(AuthorizedModel):
         except CommandRefused:
             raise
         except Exception as error:
-            print(f"decision_provider_failed {type(error).__name__}")  # class only: no job content or credentials
-            raise CommandRefused("provider_failed", PROVIDER_FAILED) from None
+            account = account_level(error)
+            status = status_of(error)
+            # Class and status only: no job content or credentials.
+            print(
+                f"decision_provider_failed {type(error).__name__}"
+                + (f" status={status}" if status is not None else "")
+                + f" account_level={str(account).lower()}"
+            )
+            refusal = CommandRefused("provider_failed", PROVIDER_FAILED)
+            refusal.account_level = account  # The shared request records it, so it is not a strike against the decision.
+            raise refusal from None
         decision_phases.phase("provider_returned")
         return result
 

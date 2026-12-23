@@ -223,6 +223,60 @@ def test_a_failed_async_call_is_recorded_like_a_failed_sync_call():
     assert events[-1]["kind"] == "optimizer-failed" and events[-1]["error_type"] == "ConnectionError"
 
 
+def test_an_async_call_past_its_deadline_fails_as_a_recorded_timeout():
+    import asyncio
+
+    events = []
+
+    async def complete(messages):
+        await asyncio.sleep(60)
+
+    agent = OptimizerAgent(complete, observer=lambda e: events.append(e), call_seconds=0.01)
+    with pytest.raises(RuntimeError, match="optimizer request failed"):
+        asyncio.run(agent.propose_async(_briefing()))
+    assert [e["kind"] for e in events] == ["optimizer-request", "optimizer-failed"]
+    assert events[-1]["error_type"] == "TimeoutError"
+
+
+def test_a_synchronous_call_under_a_deadline_leaves_the_loop_free_and_fails_when_it_hangs():
+    import asyncio
+    import threading
+
+    release, ticks = threading.Event(), []
+
+    def hung(messages):
+        release.wait(30)
+
+    async def scenario():
+        async def tick():
+            while True:
+                ticks.append(1)
+                await asyncio.sleep(0.005)
+
+        ticker = asyncio.create_task(tick())
+        try:
+            await OptimizerAgent(hung, call_seconds=0.1).propose_async(_briefing())
+        finally:
+            ticker.cancel()
+            release.set()
+
+    with pytest.raises(RuntimeError, match="optimizer request failed"):
+        asyncio.run(scenario())
+    assert len(ticks) > 3  # the event loop kept running while the call hung
+
+
+def test_a_synchronous_call_under_a_deadline_still_returns_its_reply():
+    import asyncio
+
+    agent = OptimizerAgent(lambda messages: OptimizerReply('{"rubric":"x"}', "m"), call_seconds=5)
+    assert asyncio.run(agent.propose_async(_briefing())) == {"rubric": "x"}
+
+
+def test_a_call_deadline_must_be_positive():
+    with pytest.raises(ValueError, match="deadline"):
+        OptimizerAgent(lambda messages: None, call_seconds=0)
+
+
 def test_optimizers_without_async_methods_are_called_synchronously():
     import asyncio
 
@@ -261,3 +315,100 @@ def test_a_cancelled_async_call_is_recorded_and_the_cancellation_propagates():
 
     asyncio.run(scenario())
     assert [e["kind"] for e in events] == ["optimizer-request", "optimizer-cancelled"]
+
+
+def many(count, size=200):
+    return [
+        LabeledItem(Item(f"i{n:04}", {"text": "x" * size}), "include" if n % 10 == 0 else "exclude", "trusted", {})
+        for n in range(count)
+    ]
+
+
+def test_a_briefing_within_its_budget_is_unchanged_and_names_no_selection():
+    rows = many(5)
+    bounded = briefing(rows).encoded
+    assert (
+        FeedbackBriefing.build(
+            TASK, rows, protected=(), current={"rubric": "", "tasks": [], "example_ids": []}, max_chars=10**6
+        ).encoded
+        == bounded
+    )
+    assert "evidence_selection" not in json.loads(bounded)
+
+
+def test_an_oversized_briefing_is_cut_to_its_budget_with_a_recorded_reproducible_selection():
+    rows = many(400)
+    current = {"rubric": "", "tasks": [], "example_ids": []}
+    first = FeedbackBriefing.build(TASK, rows, protected=(), current=current, max_chars=20_000)
+    again = FeedbackBriefing.build(TASK, list(reversed(rows)), protected=(), current=current, max_chars=20_000)
+    assert len(first.encoded) <= 20_000
+    assert first.encoded == again.encoded
+    payload = first.payload
+    selection = payload["evidence_selection"]
+    assert selection["total"] == 400 and selection["included"] == len(payload["feedback"]) < 400
+    assert selection["budget_chars"] == 20_000 and selection["policy"]
+
+
+def test_a_rare_label_is_kept_when_the_briefing_is_cut():
+    rows = many(400)  # one in ten is "include"
+    payload = FeedbackBriefing.build(
+        TASK, rows, protected=(), current={"rubric": "", "tasks": [], "example_ids": []}, max_chars=20_000
+    ).payload
+    labels = [record["label"] for record in payload["feedback"]]
+    assert abs(labels.count("include") - labels.count("exclude")) <= 1
+
+
+def test_a_record_too_large_for_the_budget_is_skipped_not_fatal():
+    rows = [*many(20), LabeledItem(Item("big", {"text": "y" * 50_000}), "include", "trusted", {})]
+    payload = FeedbackBriefing.build(
+        TASK, rows, protected=(), current={"rubric": "", "tasks": [], "example_ids": []}, max_chars=10_000
+    ).payload
+    assert "big" not in {record["id"] for record in payload["feedback"]}
+    assert payload["feedback"]
+
+
+@pytest.mark.parametrize("budget", [0, -1, True, 1.5])
+def test_a_briefing_budget_must_be_a_positive_integer(budget):
+    with pytest.raises(ValueError, match="budget"):
+        FeedbackBriefing.build(TASK, [example()], protected=(), current={}, max_chars=budget)
+
+
+def test_a_failed_request_records_the_provider_error_code_but_never_its_message():
+    class Rejected(Exception):
+        code, status_code = "context_length_exceeded", 400
+
+    events = []
+
+    def fail(_):
+        raise Rejected("secret-provider-key echoed in the message")
+
+    with pytest.raises(RuntimeError, match="optimizer request failed"):
+        OptimizerAgent(fail, observer=events.append).propose(briefing())
+    failed = events[-1]
+    assert (failed["error_type"], failed["error_code"], failed["status_code"]) == ("Rejected", "context_length_exceeded", 400)
+    assert "secret-provider-key" not in json.dumps(events)
+
+
+def test_an_error_code_that_is_not_a_plain_identifier_is_not_recorded():
+    class Odd(Exception):
+        code = "sk-secret key with spaces"
+
+    events = []
+
+    def fail(_):
+        raise Odd()
+
+    with pytest.raises(RuntimeError):
+        OptimizerAgent(fail, observer=events.append).propose(briefing())
+    assert "error_code" not in events[-1]
+
+
+def test_the_agent_reports_the_briefing_budget_its_transport_declares():
+    class Transport:
+        briefing_chars = 123
+
+        def __call__(self, messages):
+            raise AssertionError
+
+    assert OptimizerAgent(Transport()).briefing_chars == 123
+    assert OptimizerAgent(lambda _: None).briefing_chars is None

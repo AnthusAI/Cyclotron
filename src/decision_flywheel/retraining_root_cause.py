@@ -65,10 +65,10 @@ class OpenAIRootCause:
 
     embedding_tokens = 0
 
-    def embed(self, texts):
+    async def embed(self, texts):
         self.embedding_budget.spend()
         self.embedding_tokens += sum(len(text) for text in texts) // 4
-        return self._embed(texts)
+        return await self._embed(texts)
 
     def _noted(self, reply):
         usage = getattr(reply, "usage", None) or {}
@@ -84,16 +84,16 @@ class OpenAIRootCause:
         messages = [{"role": "system", "content": EXPLANATION_SYSTEM}, {"role": "user", "content": prompt}]
         return _content(self._noted(await self.transport.acomplete(messages)), "explanation")
 
-    def label(self, keywords, exemplars):
+    async def label(self, keywords, exemplars):
         messages = [{"role": "system", "content": LABEL_SYSTEM}, {"role": "user", "content": "\n".join(exemplars[:5])}]
-        return _content(self._noted(self.transport(messages)), "label")
+        return _content(self._noted(await self.transport.acomplete(messages)), "label")
 
-    def explain_cause(self, topic_label, exemplars):
+    async def explain_cause(self, topic_label, exemplars):
         messages = [
             {"role": "system", "content": CAUSE_SYSTEM},
             {"role": "user", "content": f"Topic: {topic_label}\n" + "\n".join(exemplars)},
         ]
-        return _content(self._noted(self.transport(messages)), "cause")
+        return _content(self._noted(await self.transport.acomplete(messages)), "cause")
 
     async def analyze(self, output, records):
         budget = CallBudget(self.settings.maximum_calls)

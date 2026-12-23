@@ -111,6 +111,7 @@ def _restore(raw):
         tuple(DecisionTask(**task) for task in config["tasks"]),
         tuple(config["dynamic_elements"]),
         config["parent_fingerprint"],
+        config.get("context_field"),
     )
     head = raw["head"]
     if head is not None:
@@ -1154,6 +1155,7 @@ class DecisionFlywheel:
                 },
                 protected=tuple(row.item for row in development) + tuple(protected),
                 human_explanations=self.optimizer_context["human_explanations"],
+                max_chars=getattr(self.optimizer, "briefing_chars", None),
             )
             if candidate_proposal is None:
                 from .optimizer_agent import ask_optimizer

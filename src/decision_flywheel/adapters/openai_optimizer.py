@@ -6,6 +6,13 @@ import json
 
 from ..optimizer_agent import OptimizerReply
 
+# What OpenAI accepts for gpt-6-luna: 922,000 input tokens and a 10 MiB message string (both reported by the API in
+# its 400 errors). The briefing is capped well inside both, assuming as little as two characters per token.
+INPUT_TOKEN_LIMIT = 922_000
+MESSAGE_CHAR_LIMIT = 10_485_760
+CHARS_PER_TOKEN_FLOOR = 2
+HEADROOM = 0.8  # for the system prompt and the reply
+
 
 def note_failure(error):
     """Say which kind of failure ended a request, in the task's log. The optimizer agent hides the error itself, and
@@ -25,6 +32,9 @@ def note_failure(error):
 
 
 class OpenAIOptimizer:
+    # The most characters of briefing this provider accepts; callers that build a briefing bound it to this.
+    briefing_chars = int(min(INPUT_TOKEN_LIMIT * CHARS_PER_TOKEN_FLOOR, MESSAGE_CHAR_LIMIT) * HEADROOM)
+
     def __init__(self, client, *, model: str, max_calls: int = 10, async_client=None):
         if not isinstance(model, str) or not model.strip():
             raise ValueError("optimizer model must be explicit")
@@ -32,6 +42,7 @@ class OpenAIOptimizer:
             raise ValueError("optimizer max_calls must be positive")
         self.client, self.model, self.max_calls, self.calls = client, model, max_calls, 0
         # With an async client the agent awaits acomplete, so the event loop stays free during the call.
+        # A caller that only awaits (the retraining task) passes ``client=None``.
         self.async_client = async_client
         if async_client is not None:
             self.acomplete = self._acomplete
@@ -56,6 +67,8 @@ class OpenAIOptimizer:
         self.calls += 1
 
     def __call__(self, messages):
+        if self.client is None:
+            raise TypeError("this optimizer was built with an asynchronous client only; await acomplete")
         self._reserve()
         try:
             response = self.client.chat.completions.create(

@@ -242,9 +242,22 @@ STRUCTURE = (
 )
 
 
+def _unset_context(value):
+    """The snapshot without an unset ``context_field``: a configuration without one is the configuration it always was.
+
+    ``ClassifierConfig.fingerprint`` already treats it so. The status fold's origin hashes the initial snapshot, so a new
+    field that is None must not change it: it did, when the field was added, and every fold saved before replayed from
+    the first event on its next status read, which no decision could finish."""
+    if isinstance(value, dict):
+        return {k: _unset_context(v) for k, v in value.items() if not (k == "context_field" and v is None)}
+    if isinstance(value, list):
+        return [_unset_context(v) for v in value]
+    return value
+
+
 def _plain(value):
     """Compare snapshots after JSON normalisation (tuples and lists alike)."""
-    return json.loads(json.dumps(value, sort_keys=True, default=list)) if value is not None else None
+    return _unset_context(json.loads(json.dumps(value, sort_keys=True, default=list))) if value is not None else None
 
 
 class VersionTracker:

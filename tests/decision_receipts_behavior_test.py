@@ -166,6 +166,37 @@ def next_completes(lab):
     assert len(lab.dispatched) == 1  # only the second decision reached the provider counter
 
 
+@when("the engine's status read never finishes")
+def status_never_finishes(lab, capsys):
+    from decision_flywheel import hosted_publications
+    from decision_flywheel.publication_lab import PublicationLab
+
+    real = PublicationLab.command
+
+    async def stalled(self, actor, publication, operation, payload, **kwargs):
+        if operation == "status":
+            await asyncio.sleep(60)
+        return await real(self, actor, publication, operation, payload, **kwargs)
+
+    lab.monkeypatch.setattr(PublicationLab, "command", stalled)
+    lab.monkeypatch.setattr(hosted_publications, "STATUS_SECONDS", 0.2)
+    lab.outcomes.append(run(lab, lambda: lab.worker.worker().process(lab.message, ending_in(LIFETIME))))
+    lab.log = capsys.readouterr().out
+
+
+@then("the decision ends with a failed receipt saying the status could not be read in time")
+def status_failed(lab):
+    assert lab.outcomes[0] == {"status": "failed", "jobId": lab.jobs[0], "code": "source_refused"}
+    assert "send the item again" in json.dumps(run(lab, lambda: receipt(lab, lab.jobs[0])).json())
+
+
+@then("the log names the status step")
+def status_logged(lab):
+    assert "decision_status_timeout" in lab.log
+    phases = [json.loads(line)["phase"] for line in lab.log.splitlines() if '"decision_phase"' in line]
+    assert "status_snapshot" in phases and "execution_entered" in phases and "status_read" not in phases
+
+
 # An engine left owned by a dead worker ------------------------------------------------------------------------
 
 
@@ -343,11 +374,12 @@ def always_fails(lab):
 
 
 @when("the same item is sent again after each failure, under a new request id each time")
-def send_four_times(lab):
+def send_four_times(lab, capsys):
     for attempt in range(4):
         lab.outcomes.append(run(lab, lambda: _decide(lab, "hn-1", ending_in(LIFETIME), f"req-hn-1-{attempt}")))
         lab.dispatched_after = [*getattr(lab, "dispatched_after", []), len(lab.dispatched)]
     lab.receipt = run(lab, lambda: receipt(lab, lab.jobs[-1]))
+    lab.log = capsys.readouterr().out
 
 
 @then("each of the first three attempts makes one provider call and ends with the provider's failed receipt")
@@ -364,6 +396,40 @@ def fourth_refused(lab):
     assert lab.dispatched_after[3] == 3
     assert lab.outcomes[3] == {"status": "failed", "jobId": lab.jobs[3], "code": "source_refused"}
     assert lab.receipt.status_code == 409 and "needs an operator retry" in lab.receipt.json()["message"]
+    # Every refusal says why in the worker's log (the fixed code only), so a run of failed receipts is never unexplained.
+    assert lab.log.count("decision_refused code=provider_failed") == 3
+    assert lab.log.count("decision_refused code=source_refused") == 1
+    assert "provider unavailable" not in lab.log
+
+
+class PaymentRequired(Exception):
+    status = 402
+
+
+@given("a standing run whose provider account is out of funds")
+def out_of_funds(lab):
+    async def failing(*args, **kwargs):
+        lab.dispatched.append(1)
+        raise PaymentRequired("private text")
+
+    lab.model.classify_many = failing
+
+
+@then("every attempt makes one provider call and ends with the provider's failed receipt")
+def every_attempt_calls(lab):
+    assert lab.dispatched_after == [1, 2, 3, 4]
+    assert [o["code"] for o in lab.outcomes] == ["provider_failed"] * 4
+
+
+@then("no attempt is refused for needing an operator retry")
+def never_locked(lab):
+    assert "source_refused" not in lab.log and "operator retry" not in json.dumps(lab.receipt.json())
+
+
+@then("the log names each failure's class and status without its text")
+def log_names_failure(lab):
+    assert lab.log.count("decision_provider_failed PaymentRequired status=402 account_level=true") == 4
+    assert "private text" not in lab.log
 
 
 # A completed decision -------------------------------------------------------------------------------------------
