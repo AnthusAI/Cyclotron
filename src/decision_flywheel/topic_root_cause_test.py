@@ -139,7 +139,9 @@ def test_k_means_topics_separate_two_themes_and_count_two_calls_per_topic():
     rows = [{"item_id": f"r{i}", "explanation": f"standalone release notes {i}"} for i in range(10)] + [
         {"item_id": f"p{i}", "explanation": f"hobby project entry {i}"} for i in range(10)
     ]
-    topics = k_means_topic_model(embed, lambda keywords, exemplars: "topic", lambda label, exemplars: "cause", budget)(rows)
+    topics = asyncio.run(
+        k_means_topic_model(embed, lambda keywords, exemplars: "topic", lambda label, exemplars: "cause", budget)(rows)
+    )
     groups = [{item_id[0] for item_id in topic["item_ids"]} for topic in topics]
     assert all(len(group) == 1 for group in groups) and {"r", "p"} <= set().union(*groups)
     assert 15 <= sum(topic["member_count"] for topic in topics) <= 20
@@ -151,12 +153,14 @@ def test_identical_embeddings_do_not_break_the_seeding_of_clusters():
     from .topic_root_cause import k_means_topic_model
 
     rows = [{"item_id": f"r{i}", "explanation": "the same explanation"} for i in range(12)]
-    topics = k_means_topic_model(
-        lambda texts: numpy.array([[0.1, 0.7, 0.3]] * len(texts)),
-        lambda keywords, exemplars: "topic",
-        lambda label, exemplars: "cause",
-        CallBudget(50),
-    )(rows)
+    topics = asyncio.run(
+        k_means_topic_model(
+            lambda texts: numpy.array([[0.1, 0.7, 0.3]] * len(texts)),
+            lambda keywords, exemplars: "topic",
+            lambda label, exemplars: "cause",
+            CallBudget(50),
+        )(rows)
+    )
     assert sum(topic["member_count"] for topic in topics) == 12
 
 

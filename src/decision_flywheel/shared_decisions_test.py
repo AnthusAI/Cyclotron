@@ -698,3 +698,16 @@ def test_a_shared_decision_forgets_pinned_siblings_when_the_classifier_set_chang
     shared.unbind_context()
     assert shared.context_configs == {} and shared.context_training == {} and shared.prepared == {}
     shared.close()
+
+
+def test_a_context_field_reaches_only_the_classifier_that_declares_it_and_only_when_the_target_has_it():
+    task = DecisionTask("decision", ("yes", "no"), "Relevant?")
+    configs = {"a": ClassifierConfig(task), "b": ClassifierConfig(task)}
+    shared = SharedDecisions(
+        None, object(), max_requests=0, observer=lambda event: None, storage=object(), context_fields={"a": "context_a"}
+    )
+    with_context = shared.contextual(configs, Item("t", {"text": "x", "context_a": "near"}))
+    assert with_context["a"].context_field == "context_a" and with_context["b"].context_field is None
+    without = Item("t", {"text": "x"})
+    assert shared.contextual(configs, without) is configs
+    assert configs["a"].context_field is None  # the stored configuration is never changed

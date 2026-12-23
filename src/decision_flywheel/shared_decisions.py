@@ -3,16 +3,17 @@
 import hashlib
 import json
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from .batch_storage import BatchInProgress, SQLiteBatchStorage
+from .batch_storage import BatchInProgress, SQLiteBatchStorage, failure_payload
 from .batched_classification import batch_request, output_shares
 from .classifier_config import ClassifiedAnswers
 from .decision_cache import CacheOptions
 from .decision_phases import phase
 from .models import DecisionResult
+from .provider_failures import account_level
 from .storage_errors import ReservationUncertain, StorageUncertain
 
 
@@ -33,8 +34,12 @@ def feature_context_identity(model_identity, configs, training):
 
 
 class SharedDecisions:
-    def __init__(self, path, model, *, max_requests, observer, share_supporting_questions=False, storage=None):
+    def __init__(
+        self, path, model, *, max_requests, observer, share_supporting_questions=False, storage=None, context_fields=None
+    ):
         self.model, self.max_requests, self.observer = model, max_requests, observer
+        # {classifier id: item field}: that classifier's own context (trusted binding configuration, never a stored classifier setting).
+        self.context_fields = dict(context_fields or {})
         # Off for stores created before sharing existed: their requests never change.
         self.share_supporting_questions = bool(share_supporting_questions)
         self.storage = storage if storage is not None else SQLiteBatchStorage(path)
@@ -82,6 +87,19 @@ class SharedDecisions:
         finally:
             self.context_configs, self.context_training, self.prepared, self.prepared_scope = saved
 
+    def contextual(self, configs, target):
+        """``configs`` with each context-bearing classifier told its context field, when the target carries that field; otherwise ``configs`` itself, so a target without context makes the request it always made."""
+        wanted = {
+            name: field
+            for name, field in self.context_fields.items()
+            if name in configs and isinstance(target.values.get(field), str) and target.values[field].strip()
+        }
+        if not wanted:
+            return configs
+        return {
+            name: replace(config, context_field=wanted[name]) if name in wanted else config for name, config in configs.items()
+        }
+
     def scope(self, identifier, config, training):
         return ({**self.context_configs, identifier: config}, {**self.context_training, identifier: tuple(training)})
 
@@ -109,7 +127,12 @@ class SharedDecisions:
         options = options or CacheOptions()
         now = now or datetime.now(timezone.utc)
         request, identities, composition = batch_request(
-            configs, target, training, now=now, share_questions=self.share_supporting_questions, with_composition=True
+            self.contextual(configs, target),
+            target,
+            training,
+            now=now,
+            share_questions=self.share_supporting_questions,
+            with_composition=True,
         )
         self.validate_capabilities(request)
         fingerprint = key({"model": self.model.model_identity, "request": request})
@@ -139,7 +162,7 @@ class SharedDecisions:
             exchanges = []
             try:
                 result = await self.model.classify_many(
-                    configs,
+                    self.contextual(configs, target),
                     target,
                     training,
                     now=now,
@@ -155,8 +178,11 @@ class SharedDecisions:
                         config, ClassifiedAnswers(result.answers[identifier], result.model, None, result.latency_ms)
                     )
                 payload = {"result": asdict(result), "exchanges": exchanges}
-            except Exception:
-                self.storage.settle(fingerprint, owner, "failed")
+            except Exception as error:
+                # An account-level failure (payment, key, quota, outage) is recorded but is not a strike against the request.
+                account = getattr(error, "account_level", None)
+                account = account_level(error) if account is None else account
+                self.storage.settle(fingerprint, owner, "failed", failure_payload(row.strikes, account))
                 raise
             # An uncertain publication must not be converted into a failed,
             # automatically retryable provider attempt.
@@ -201,7 +227,13 @@ class SharedDecisions:
                     fingerprint = shared.prepared[child][2]
                 else:
                     configs, pools = shared.scope(identifier, config, training)
-                    request, _ = batch_request(configs, target, pools, now=now, share_questions=shared.share_supporting_questions)
+                    request, _ = batch_request(
+                        shared.contextual(configs, target),
+                        target,
+                        pools,
+                        now=now,
+                        share_questions=shared.share_supporting_questions,
+                    )
                     fingerprint = key({"model": shared.model.model_identity, "request": request})
                 return fingerprint
 
@@ -239,7 +271,13 @@ class SharedDecisions:
                     else shared.scope(identifier, config, training)
                 )
                 if getattr(shared.model, "capabilities", None) is not None:
-                    request, _ = batch_request(configs, target, pools, now=now, share_questions=shared.share_supporting_questions)
+                    request, _ = batch_request(
+                        shared.contextual(configs, target),
+                        target,
+                        pools,
+                        now=now,
+                        share_questions=shared.share_supporting_questions,
+                    )
                     shared.validate_capabilities(request)
                 if (
                     cache_options.policy == "refresh"

@@ -1274,3 +1274,19 @@ def test_a_shared_decision_asked_for_in_the_decision_contract_is_answered_in_it(
             assert len(model.calls) == 1
 
     asyncio.run(go())
+
+
+def test_an_item_may_carry_only_the_context_of_the_bindings_it_is_decided_for():
+    from .hosted_machine_publications import check_context_fields
+    from .hosted_publications import PublicationTarget
+    from .publication_lab import PublicationBinding
+
+    target = PublicationTarget(
+        "00000000-0000-4000-8000-000000000001",
+        "00000000-0000-4000-8000-000000000002",
+        (PublicationBinding("a", ("a",), "6", None, "context_a"), PublicationBinding("b", ("b",), "6", None, "context_b")),
+    )
+    check_context_fields({"text": "x", "context_a": "c"}, target, {"a", "b"})
+    check_context_fields({"text": "x"}, target, {"a"})
+    with pytest.raises(ValueError, match="not in this request"):
+        check_context_fields({"text": "x", "context_b": "c"}, target, {"a"})

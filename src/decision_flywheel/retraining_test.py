@@ -24,12 +24,19 @@ from .retraining import (
     look_up_older_decisions,
     may_start,
     optimizer_transport,
+    record_failure,
     refresh_votes,
     retrain,
+    run_within,
 )
 
 identity = account_sessions_test.identity
 SETTINGS = {"cluster": "cluster", "task_definition": "task", "subnets": ["subnet-1"], "principal": ROLE}
+
+
+OPENAI = SimpleNamespace(
+    OpenAI=lambda **kwargs: SimpleNamespace(**kwargs), AsyncOpenAI=lambda **kwargs: SimpleNamespace(asynchronous=True, **kwargs)
+)
 
 
 class SameProvider(Model):
@@ -160,16 +167,39 @@ def test_nothing_starts_while_an_adoption_is_waiting():
 
 def test_the_optimizer_is_keyed_from_openais_own_secret_never_the_decision_models(monkeypatch):
     read = []
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=lambda **kwargs: SimpleNamespace(**kwargs)))
+    monkeypatch.setitem(sys.modules, "openai", OPENAI)
 
     class Secrets:
         def get_secret_value(self, SecretId):
             read.append(SecretId)
             return {"SecretString": KEY}
 
-    transport = optimizer_transport(lambda: Secrets())
+    transport = optimizer_transport(lambda: Secrets(), environ={})
     assert read == ["cyclotron/providers/openai-optimizer"]
-    assert transport.client.api_key == KEY
+    assert transport.client is None and transport.async_client.api_key == KEY and transport.async_client.asynchronous
+    assert hasattr(transport, "acomplete")  # the task awaits the provider, so a deadline can end the wait
+
+
+def test_the_optimizer_can_be_configured_for_workload_identity_and_then_reads_no_secret(monkeypatch):
+    monkeypatch.setitem(sys.modules, "openai", OPENAI)
+    audiences = []
+
+    class Sts:
+        def get_web_identity_token(self, **kwargs):
+            audiences.append(kwargs["Audience"])
+            return {"WebIdentityToken": "a.b.c"}
+
+    def secrets():
+        raise AssertionError("workload identity must not read the stored key")
+
+    environ = {
+        "OPENAI_AUTH_MODE": "workload_identity",
+        "OPENAI_IDENTITY_PROVIDER_ID": "idp_1",
+        "OPENAI_SERVICE_ACCOUNT_ID": "sa_1",
+    }
+    transport = optimizer_transport(secrets, lambda: Sts(), environ=environ)
+    assert transport.async_client.workload_identity["provider"]["get_token"]() == "a.b.c"
+    assert audiences == [["https://api.openai.com/v1"]] * 2 and not hasattr(transport.async_client, "api_key")
 
 
 def test_a_hung_model_call_fails_instead_of_holding_the_task_open():
@@ -179,6 +209,23 @@ def test_a_hung_model_call_fails_instead_of_holding_the_task_open():
 
     with pytest.raises(TimeoutError):
         asyncio.run(Deadlined(Hung(), 0.01).classify_many())
+
+
+def test_a_failed_decision_model_call_prints_its_kind_to_the_task_log_and_still_fails(capsys):
+    class Rejected(Exception):
+        status = 422
+
+    class Model:
+        async def classify_many(self, *args, **kwargs):
+            raise Rejected("private text")
+
+    with pytest.raises(Rejected):
+        asyncio.run(Deadlined(Model(), 5).classify_many())
+    assert json.loads(capsys.readouterr().out) == {
+        "event": "retraining_decision_failed",
+        "error_type": "Rejected",
+        "status": 422,
+    }
 
 
 def test_a_second_round_grows_from_the_first_and_learns_only_when_new_votes_are_worth_it(identity, monkeypatch, tmp_path):
@@ -406,16 +453,21 @@ class ScriptedRootCauseTransport:
 
     async def acomplete(self, messages):
         self.calls += 1
-        return SimpleNamespace(content=json.dumps({"explanation": "the decision missed a hard to see feature"}))
-
-    def __call__(self, messages):
-        self.calls += 1
-        field = "label" if "label" in messages[0]["content"] else "cause"
+        system = messages[0]["content"]
+        if "agree or differ" in system:
+            return SimpleNamespace(content=json.dumps({"explanation": "the decision missed a hard to see feature"}))
+        field = "label" if "label" in system else "cause"
         return SimpleNamespace(content=json.dumps({field: "scripted " + field}))
 
 
+async def scripted_embedding(texts):
+    import numpy
+
+    return numpy.array([[len(text) % 7, len(text) % 5, 1.0] for text in texts])
+
+
 def test_a_retrain_hands_the_prompt_writer_topics_of_why_decisions_and_votes_differ(identity, monkeypatch, tmp_path):
-    numpy = pytest.importorskip("numpy")
+    pytest.importorskip("numpy")
 
     from .retraining_root_cause import OpenAIRootCause, RootCauseSettings
 
@@ -425,7 +477,7 @@ def test_a_retrain_hands_the_prompt_writer_topics_of_why_decisions_and_votes_dif
     transport = ScriptedRootCauseTransport()
     root_cause = OpenAIRootCause(
         transport,
-        lambda texts: numpy.array([[len(text) % 7, len(text) % 5, 1.0] for text in texts]),
+        scripted_embedding,
         RootCauseSettings(maximum_per_quadrant=5, maximum_calls=60),
     )
     RecordingLuna.briefings_with_root_causes = 0
@@ -501,3 +553,108 @@ def test_who_recorded_a_vote_is_kept_for_ordering_and_never_decides_whether_it_c
 def test_an_unknown_recorder_kind_is_refused_at_intake(identity, monkeypatch):
     with pytest.raises(AssertionError):
         prepared(identity, monkeypatch, 2, recorded_by=lambda n: {"kind": "robot"})
+
+
+def test_the_openai_optimizer_declares_a_briefing_budget_inside_the_providers_limits():
+    from .adapters.openai_optimizer import INPUT_TOKEN_LIMIT, MESSAGE_CHAR_LIMIT, OpenAIOptimizer
+
+    budget = OpenAIOptimizer(object(), model="m").briefing_chars
+    assert 0 < budget < MESSAGE_CHAR_LIMIT
+    assert budget < INPUT_TOKEN_LIMIT * 2
+
+
+def test_optimizer_requests_are_printed_to_the_task_log_without_their_text(capsys):
+    from .retraining import log_optimizer_event
+
+    log_optimizer_event({"kind": "optimizer-request", "messages": [{"content": "private"}], "requested_model": "gpt-6-luna"})
+    log_optimizer_event({"kind": "optimizer-response", "latency_ms": 1234.6, "usage": {"total_tokens": 9}, "content": "private"})
+    log_optimizer_event(
+        {
+            "kind": "optimizer-failed",
+            "error_type": "BadRequestError",
+            "error_code": "context_length_exceeded",
+            "status_code": 400,
+            "requested_model": "gpt-6-luna",
+            "messages": ["private"],
+        }
+    )
+    log_optimizer_event({"kind": "something-else", "content": "private"})
+    lines = [json.loads(line) for line in capsys.readouterr().out.strip().splitlines()]
+    assert lines == [
+        {"event": "retraining_optimizer_request", "chars": 7, "requested_model": "gpt-6-luna"},
+        {"event": "retraining_optimizer_response", "latency_ms": 1235, "usage": {"total_tokens": 9}},
+        {
+            "event": "retraining_optimizer_failed",
+            "error_type": "BadRequestError",
+            "error_code": "context_length_exceeded",
+            "status_code": 400,
+            "requested_model": "gpt-6-luna",
+        },
+    ]
+
+
+def test_a_hung_optimizer_ends_the_learning_with_a_failure_instead_of_holding_the_task(identity, monkeypatch, tmp_path):
+    worker, *_, target, _, _ = prepared(identity, monkeypatch, 24)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+
+    class Hung:
+        async def __call__(self, messages):
+            await asyncio.sleep(60)
+
+    with pytest.raises(RuntimeError, match="optimizer request failed"):
+        retrain(
+            worker,
+            target,
+            model=SameProvider(),
+            optimizer=OptimizerAgent(Hung(), call_seconds=0.05),
+            principal=ROLE,
+            directory=tmp_path,
+        )
+
+
+def test_a_task_that_never_returns_records_a_failure_and_leaves_at_its_deadline():
+    import threading
+
+    recorded, left, finished = [], [], threading.Event()
+    release = threading.Event()
+
+    def leave(status):
+        left.append(status)
+        finished.set()
+        release.set()
+
+    def hung():
+        release.wait(30)
+
+    run_within(0.05, hung, recorded.append, leave=leave)
+    assert finished.wait(5)
+    assert recorded == [{"error_type": "RunDeadlineExceeded", "seconds": 0.05}] and left == [1]
+
+
+def test_a_task_that_fails_records_the_failure_and_raises_it_again():
+    recorded = []
+
+    def broken():
+        raise RuntimeError("optimizer request failed; see the recorded error type")
+
+    with pytest.raises(RuntimeError):
+        run_within(60, broken, recorded.append, leave=lambda status: pytest.fail("must not leave"))
+    assert recorded == [{"error_type": "RuntimeError"}]
+
+
+def test_a_task_that_finishes_in_time_records_nothing():
+    recorded = []
+    run_within(60, lambda: None, recorded.append, leave=lambda status: pytest.fail("must not leave"))
+    assert recorded == []
+
+
+def test_a_recorded_failure_reaches_the_runs_history_and_keeps_the_backoff(identity, monkeypatch, capsys):
+    worker, _, _, account, _, target, *_ = prepared(identity, monkeypatch, 24)
+    check_run(worker, target, Ecs(), SETTINGS)
+    before = RetrainingState(worker, account, target.run_id).read().value
+    record_failure(worker, target, {"error_type": "TimeoutError"})
+    after = RetrainingState(worker, account, target.run_id).read().value
+    assert after["history"][-1]["adoption"] == "failed" and after["history"][-1]["error"] == {"error_type": "TimeoutError"}
+    assert (after["started"], after["failures"], after["pending"]) == (before["started"], before["failures"], None)
+    assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["event"] == "retraining_failed"

@@ -918,8 +918,11 @@ class S3CyclotronStores:
         # immutable-backed heads, so they go out together: one round trip, however many runtimes are open.
         # The shared ledger has no owner; its reads share one head for this call, its writes still read the
         # live head first.
+        phase("boundary_flush")
         self.root_storage.flush()
+        phase("boundary_reread", outputs=len(self.runtimes))
         call_concurrently([self.root_storage.reread, *(runtime.refresh for runtime in self.runtimes.values())])
+        phase("boundary_reread_done")
         if self.batch_storage is not None:
             self.batch_storage.pin_reads()
 
