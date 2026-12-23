@@ -161,7 +161,7 @@ def _spherical_k_means(vectors, cluster_count, seed, rounds=25):
     random = numpy.random.default_rng(seed)
     centers = [vectors[random.integers(len(vectors))]]
     while len(centers) < cluster_count:
-        distance = 1 - numpy.max(vectors @ numpy.array(centers).T, axis=1)
+        distance = numpy.clip(1 - numpy.max(vectors @ numpy.array(centers).T, axis=1), 0, None)
         total = distance.sum()
         weights = distance / total if total > 0 else None
         centers.append(vectors[random.choice(len(vectors), p=weights)])

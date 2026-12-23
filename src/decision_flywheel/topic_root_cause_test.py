@@ -144,3 +144,17 @@ def test_k_means_topics_separate_two_themes_and_count_two_calls_per_topic():
     assert all(len(group) == 1 for group in groups) and {"r", "p"} <= set().union(*groups)
     assert 15 <= sum(topic["member_count"] for topic in topics) <= 20
     assert budget.calls_made == 2 * len(topics)
+
+
+def test_identical_embeddings_do_not_break_the_seeding_of_clusters():
+    numpy = pytest.importorskip("numpy")
+    from .topic_root_cause import k_means_topic_model
+
+    rows = [{"item_id": f"r{i}", "explanation": "the same explanation"} for i in range(12)]
+    topics = k_means_topic_model(
+        lambda texts: numpy.array([[0.1, 0.7, 0.3]] * len(texts)),
+        lambda keywords, exemplars: "topic",
+        lambda label, exemplars: "cause",
+        CallBudget(50),
+    )(rows)
+    assert sum(topic["member_count"] for topic in topics) == 12
