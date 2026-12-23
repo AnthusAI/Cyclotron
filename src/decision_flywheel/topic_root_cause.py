@@ -1,0 +1,177 @@
+"""Root cause analysis from corpus-level topics of explained errors.
+
+Each sampled prediction is explained once by a language model, in parallel under a hard call budget. The explanations are
+embedded and clustered, so the optimizer reads a handful of topics with counts instead of thousands of rows.
+"""
+
+import asyncio
+import json
+import random
+from collections import Counter
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+QUADRANTS = ("true_positive", "false_positive", "false_negative", "true_negative")
+
+
+class CallBudgetExhausted(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class LabeledPrediction:
+    item_id: str
+    text: str
+    human_label: bool
+    predicted_probability: float
+    human_explanation: str = ""
+
+
+def quadrant_of(record, cutoff):
+    predicted = record.predicted_probability >= cutoff
+    if record.human_label:
+        return "true_positive" if predicted else "false_negative"
+    return "false_positive" if predicted else "true_negative"
+
+
+def confusion_counts(records, cutoff):
+    counts = Counter(quadrant_of(record, cutoff) for record in records)
+    return {quadrant: counts.get(quadrant, 0) for quadrant in QUADRANTS}
+
+
+def sample_per_quadrant(records, cutoff, maximum_per_quadrant, seed):
+    sampled = {}
+    for quadrant in QUADRANTS:
+        members = sorted((r for r in records if quadrant_of(r, cutoff) == quadrant), key=lambda r: r.item_id)
+        random.Random(f"{seed}:{quadrant}").shuffle(members)
+        sampled[quadrant] = members[:maximum_per_quadrant]
+    return sampled
+
+
+class CallBudget:
+    def __init__(self, maximum_calls):
+        self.maximum_calls = maximum_calls
+        self.calls_made = 0
+
+    def spend(self):
+        if self.calls_made >= self.maximum_calls:
+            raise CallBudgetExhausted(f"call budget of {self.maximum_calls} spent")
+        self.calls_made += 1
+
+
+def read_checkpoint(path):
+    path = Path(path)
+    if not path.exists():
+        return {}
+    rows = (json.loads(line) for line in path.read_text().splitlines() if line.strip())
+    return {row["item_id"]: row for row in rows}
+
+
+async def explain_errors(sampled, cutoff, explainer, budget, checkpoint_path, concurrency=8):
+    """One explainer call per sampled prediction, skipping any already in the checkpoint file."""
+    done = read_checkpoint(checkpoint_path)
+    gate = asyncio.Semaphore(concurrency)
+    write_lock = asyncio.Lock()
+
+    async def explain_one(quadrant, record):
+        if record.item_id in done:
+            return done[record.item_id]
+        async with gate:
+            budget.spend()
+            explanation = await explainer(record, quadrant)
+        row = {"item_id": record.item_id, "quadrant": quadrant, "explanation": explanation}
+        async with write_lock:
+            with open(checkpoint_path, "a") as handle:
+                handle.write(json.dumps(row) + "\n")
+        return row
+
+    jobs = [explain_one(quadrant, record) for quadrant, records in sampled.items() for record in records]
+    outcomes = await asyncio.gather(*jobs, return_exceptions=True)
+    rows = [outcome for outcome in outcomes if isinstance(outcome, dict)]
+    failures = [outcome for outcome in outcomes if not isinstance(outcome, dict)]
+    return rows, failures
+
+
+def cluster_explanations(rows, topic_model):
+    """``topic_model`` takes explanation rows and returns topics: label, cause, member item ids."""
+    return topic_model(rows) if rows else []
+
+
+def summarize_topics(topics, rows, exemplars_per_topic=2):
+    by_id = {row["item_id"]: row for row in rows}
+    summary = []
+    for topic in topics:
+        members = [by_id[item_id] for item_id in topic["item_ids"] if item_id in by_id]
+        summary.append(
+            {
+                "label": topic["label"],
+                "cause": topic.get("cause"),
+                "count": topic.get("member_count", len(members)),
+                "by_quadrant": dict(Counter(member["quadrant"] for member in members)),
+                "exemplars": [member["explanation"] for member in members[:exemplars_per_topic]],
+            }
+        )
+    return sorted(summary, key=lambda topic: -topic["count"])
+
+
+async def run_topic_analysis(records, cutoff, maximum_per_quadrant, seed, explainer, topic_model, budget, checkpoint_path):
+    sampled = sample_per_quadrant(records, cutoff, maximum_per_quadrant, seed)
+    rows, failures = await explain_errors(sampled, cutoff, explainer, budget, checkpoint_path)
+    topics = cluster_explanations(rows, topic_model)
+    return {
+        "confusion": confusion_counts(records, cutoff),
+        "sampled": {quadrant: len(members) for quadrant, members in sampled.items()},
+        "explained": len(rows),
+        "failed": len(failures),
+        "calls_made": budget.calls_made,
+        "topics": summarize_topics(topics, rows),
+    }
+
+
+def biblicus_topic_model(embed, label, explain_cause, budget, group_id="root-cause", minimum_topic_size=3):
+    """Adapts Biblicus ReinforcementMemory: its own clustering, one label call and one cause call per topic, no per-item cause calls. ``explain_cause`` takes the topic label and its exemplar explanations."""
+    import tempfile
+
+    from biblicus.analysis.reinforcement_memory import LocalVectorStore, ReinforcementMemory, TimestampedText
+
+    def counted(function):
+        def call(*arguments):
+            budget.spend()
+            return function(*arguments)
+
+        return call
+
+    def model(rows):
+        with tempfile.TemporaryDirectory() as directory:
+            memory = ReinforcementMemory(
+                data_dir=directory,
+                vector_store=LocalVectorStore(store_dir=directory),
+                embed=embed,
+                label=counted(label),
+                min_topic_size=minimum_topic_size,
+                max_exemplars=100000,
+            )
+            memory.ingest(
+                [
+                    TimestampedText(
+                        id=row["item_id"], group_id=group_id, timestamp="2026-01-01T00:00:00Z", text=row["explanation"]
+                    )
+                    for row in rows
+                ]
+            )
+            result = memory.analyze(group_id, min_topic_size=minimum_topic_size)
+        return [
+            {
+                "label": topic.label,
+                "cause": counted(explain_cause)(topic.label, [exemplar.text for exemplar in topic.exemplars[:6]]),
+                "item_ids": [exemplar.text_id for exemplar in topic.exemplars],
+                "member_count": topic.member_count,
+            }
+            for topic in result.topics
+        ]
+
+    return model
+
+
+def report_as_json(report):
+    return json.dumps(report, indent=2, default=asdict)
