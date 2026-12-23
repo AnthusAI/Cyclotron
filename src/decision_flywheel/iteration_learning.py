@@ -158,7 +158,7 @@ async def _refit_stale(engine, pools, fitted):
             wheel._activate(await _fit(wheel, wheel.active.config, pools[cid]))
 
 
-async def learn_iteration(plan: IterationPlan, model, optimizer, directory) -> dict:
+async def learn_iteration(plan: IterationPlan, model, optimizer, directory, maximum_requests=None) -> dict:
     """The adoptable record and what was learned. ``record`` is None when no site's new version was accepted."""
     primed = decode_priming(plan.priming)
     engine = Cyclotron.open(
@@ -168,7 +168,7 @@ async def learn_iteration(plan: IterationPlan, model, optimizer, directory) -> d
         optimizer,
         seed_rubrics=plan.rubrics,
         priming_examples=primed,
-        max_requests=None,
+        max_requests=maximum_requests,
     )
     report, adopted, siblings = {}, {}, {}
     now = datetime.now(timezone.utc)

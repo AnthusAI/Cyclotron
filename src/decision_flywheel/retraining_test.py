@@ -663,3 +663,27 @@ def test_a_recorded_failure_reaches_the_runs_history_and_keeps_the_backoff(ident
     assert after["history"][-1]["adoption"] == "failed" and after["history"][-1]["error"] == {"error_type": "TimeoutError"}
     assert (after["started"], after["failures"], after["pending"]) == (before["started"], before["failures"], None)
     assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["event"] == "retraining_failed"
+
+
+def test_a_manual_run_limited_to_other_outputs_learns_nothing_from_the_due_one(identity, monkeypatch, tmp_path):
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    monkeypatch.undo()
+    summary = retrain(
+        worker,
+        target,
+        model=SameProvider(),
+        optimizer=OptimizerAgent(Luna()),
+        principal=ROLE,
+        directory=tmp_path,
+        only_outputs=frozenset({"some-other-output"}),
+    )
+    assert summary["due"] == []
+
+
+def test_a_manual_run_names_its_outputs_and_call_ceiling_in_the_environment():
+    from decision_flywheel.retraining import maximum_requests_from, outputs_restriction_from
+
+    assert outputs_restriction_from({}) is None
+    assert outputs_restriction_from({"CYCLOTRON_RETRAIN_OUTPUTS": " a, b ,"}) == frozenset({"a", "b"})
+    assert maximum_requests_from({}) is None
+    assert maximum_requests_from({"CYCLOTRON_RETRAIN_MAXIMUM_REQUESTS": "4000"}) == 4000

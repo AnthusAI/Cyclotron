@@ -445,6 +445,8 @@ def retrain(
     transport=None,
     root_cause=None,
     root_cause_skipped_reason="not configured",
+    only_outputs=None,
+    maximum_requests=None,
 ):
     """One task's whole job. Writes the result to the state, including when nothing was accepted."""
     store = runtime.console(target.account_id)
@@ -452,7 +454,9 @@ def retrain(
     state = RetrainingState(runtime, target.account_id, target.run_id)
     current = state.read().value
     decisions = due_outputs(current)
-    due = tuple(sorted(output for output, row in decisions.items() if row["due"]))
+    due = tuple(
+        sorted(output for output, row in decisions.items() if row["due"] and (only_outputs is None or output in only_outputs))
+    )
     votes = full_votes(store, config["item_list_id"], current)
     definition, rubrics = definition_of(config)
     priming, parent, live = live_store(runtime, target.account_id, config)
@@ -476,7 +480,7 @@ def retrain(
         live=live,
         root_causes=root_causes,
     )
-    result = asyncio.run(learn_iteration(plan, model, optimizer, directory))
+    result = asyncio.run(learn_iteration(plan, model, optimizer, directory, maximum_requests=maximum_requests))
     summary = {
         "id": plan.identity,
         "due": list(due),
@@ -621,6 +625,18 @@ def openai_root_cause(transport):
     return OpenAIRootCause(transport, embed), None
 
 
+def outputs_restriction_from(environment):
+    """The comma separated outputs a manual run is limited to, or None for every due output."""
+    named = [name.strip() for name in environment.get("CYCLOTRON_RETRAIN_OUTPUTS", "").split(",") if name.strip()]
+    return frozenset(named) if named else None
+
+
+def maximum_requests_from(environment):
+    """The decision model call ceiling for a manual run, or None for no ceiling."""
+    text = environment.get("CYCLOTRON_RETRAIN_MAXIMUM_REQUESTS", "").strip()
+    return int(text) if text else None
+
+
 def main():
     """The Fargate task's entry point."""
     from .cloud_entry import runtime
@@ -654,6 +670,8 @@ def main():
                 transport=transport,
                 principal=os.environ["CYCLOTRON_RETRAIN_ROLE_ARN"],
                 directory=directory,
+                only_outputs=outputs_restriction_from(os.environ),
+                maximum_requests=maximum_requests_from(os.environ),
             )
 
     run_within(RUN_SECONDS, work, lambda failure: record_failure(host, target, failure))
