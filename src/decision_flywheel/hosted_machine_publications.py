@@ -68,15 +68,19 @@ RECORDERS = ("person", "agent", "automatic")
 
 
 def _recorded_by(value):
-    """Who recorded a label: ``{"kind": "person" | "agent" | "automatic", "agent": optional name}``. Optional, and
-    never a reason to refuse or drop the label: it only orders which votes are explained first."""
+    """Who recorded a label: ``{"kind": "person" | "agent" | "automatic", "agent": optional name}``, and why it was ignored.
+
+    Optional, and never a reason to refuse or drop a label: a missing or malformed value counts the label as recorded
+    by an unknown recorder, and a malformed one is named in the response and the log. It only orders which votes are
+    explained first.
+    """
     if value is None:
-        return None
-    if not isinstance(value, dict) or set(value) - {"kind", "agent"} or value.get("kind") not in RECORDERS:
-        raise HTTPException(400, "recordedBy must be {kind: person|agent|automatic, agent?: text}")
-    if "agent" in value:
-        _text(value["agent"], "recordedBy agent")
-    return value
+        return None, None
+    if isinstance(value, dict) and not set(value) - {"kind", "agent"} and value.get("kind") in RECORDERS:
+        if "agent" not in value or isinstance(value["agent"], str):
+            return value, None
+    print(json.dumps({"event": "feedback_recorded_by_ignored", "reason": "malformed recordedBy"}), flush=True)
+    return None, "recordedBy was ignored: expected {kind: person|agent|automatic, agent?: text}"
 
 
 def install_machine_routes(app, runtime):
@@ -188,7 +192,7 @@ def install_machine_routes(app, runtime):
             optional = {"comment", "recordedBy"}
             if not (fields <= set(payload) <= fields | optional):
                 raise HTTPException(400, "feedback payload fields are fixed")
-            recorded_by = _recorded_by(payload.get("recordedBy"))
+            recorded_by, recorded_by_warning = _recorded_by(payload.get("recordedBy"))
             if payload["bindingRevision"] != binding.revision:
                 raise HTTPException(409, "publication binding changed")
             if contract == DECISION_CONTRACT:
@@ -256,6 +260,7 @@ def install_machine_routes(app, runtime):
             "itemRevision": revision,
             "label": vote["label"],
             "recordedAs": "human-label",
+            **({"warning": recorded_by_warning} if recorded_by_warning else {}),
             "asserted": {"machine": role, "caller": site, "reviewer": subject}
             if contract == DECISION_CONTRACT
             else {"machine": role, "editor": {"site": site, "subject": subject}},

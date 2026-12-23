@@ -550,9 +550,14 @@ def test_who_recorded_a_vote_is_kept_for_ordering_and_never_decides_whether_it_c
     assert summary["report"]["alpha"]["votes"] == 24
 
 
-def test_an_unknown_recorder_kind_is_refused_at_intake(identity, monkeypatch):
-    with pytest.raises(AssertionError):
-        prepared(identity, monkeypatch, 2, recorded_by=lambda n: {"kind": "robot"})
+def test_a_malformed_recorder_never_loses_the_label(identity, monkeypatch, tmp_path):
+    worker, store, config, account, sent, target, wrapped, model = prepared(
+        identity, monkeypatch, 4, recorded_by=lambda n: {"kind": "robot"}
+    )
+    check_run(worker, target, Ecs(), SETTINGS)
+    state = RetrainingState(worker, account, target.run_id).read().value
+    assert len(state["votes"]["alpha"]) == 4
+    assert {row["recordedBy"] for row in state["votes"]["alpha"].values()} == {None}
 
 
 def test_the_openai_optimizer_declares_a_briefing_budget_inside_the_providers_limits():
