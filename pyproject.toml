@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "decision-flywheel"
-version = "0.36.3"
+version = "0.39.2"
 description = "Model-neutral decision context optimization"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -18,7 +18,7 @@ tools = [
     "python-semantic-release>=10,<11",
 ]
 jev = ["typesafe-sdk>=0.7,<0.8", "python-dotenv>=1,<2"]
-optimizer = ["openai>=1.40,<3", "python-dotenv>=1,<2"]
+optimizer = ["openai>=2.54,<3", "python-dotenv>=1,<2"]
 litellm-optimizer = ["litellm>=1.81,<2", "python-dotenv>=1,<2"]
 laya = ["laya"]
 kev = ["httpx>=0.27"]

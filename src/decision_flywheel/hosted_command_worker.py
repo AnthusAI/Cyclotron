@@ -480,6 +480,7 @@ class HostedCommandWorker:
                 return {"status": "failed", "jobId": job["id"], "code": "source_refused"}
             except CommandRefused as refusal:
                 # Refused before any provider dispatch: record a terminal, non-secret receipt (a checked write).
+                print(f"decision_refused code={refusal.code}")  # the fixed code only: no job content or credentials
                 if not await asyncio.to_thread(
                     finish, "failed", {"refusal": {"code": refusal.code, "message": refusal.public_message}}
                 ):

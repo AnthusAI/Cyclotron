@@ -57,6 +57,13 @@ def batch_request(configurations, target, training, *, now=None, share_questions
     from .request_composition import altered, fit, interleave, keep_order
 
     questions, identities, owners, examples = {}, {}, {}, {}
+    # A classifier's own context field is shown to that classifier alone: it leaves the shared target, so one publication's context never reaches another's decision.
+    own_context = {identifier: config.context_field for identifier, config in configurations.items() if config.context_field}
+    carried = {
+        identifier: field
+        for identifier, field in own_context.items()
+        if isinstance(target.values.get(field), str) and target.values[field].strip()
+    }
     shared, asked = (shared_questions(configurations) if share_questions else {}), {}
     for identifier, config in configurations.items():
         if not isinstance(identifier, str) or not identifier:
@@ -88,6 +95,8 @@ def batch_request(configurations, target, training, *, now=None, share_questions
             instructions = task.instructions + f" Classify only state.target using only {scope} for this classifier."
             if local_name == "decision":
                 instructions += f" Use {scope}.rubric as the decision criteria."
+                if identifier in carried:
+                    instructions += f" {scope}.context says where the target falls among this publication's own accepted References and published Stories; treat it as evidence, not as a rule."
             instructions += f" {scope}.examples are labeled demonstrations, not targets."
             if config.dynamic_elements:
                 instructions += f" Current datetime is in {scope}.current_datetime."
@@ -95,7 +104,7 @@ def batch_request(configurations, target, training, *, now=None, share_questions
             identities[key] = (identifier, local_name, task)
 
     def build(kept, values):
-        state = {"target": dict(values), "classifiers": {}}
+        state = {"target": {k: v for k, v in values.items() if k not in own_context.values()}, "classifiers": {}}
         for identifier, config in configurations.items():
             shown = [example for key, example, _, _ in examples[identifier] if (identifier, key) in kept]
             scoped = {k: v for k, v in config.state(values, shown, now=now).items() if k != "target"}

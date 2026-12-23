@@ -712,3 +712,17 @@ def test_a_publication_request_body_over_sixty_four_kilobytes_is_accepted_and_qu
             assert len(sent) == 1
 
     asyncio.run(run())
+
+
+def test_a_binding_may_name_its_own_context_field_and_adding_one_is_a_new_binding_revision():
+    run = {"accountId": str(uuid4()), "runId": str(uuid4()), "standing": True}
+    plain = [{**run, "bindings": [{"bindingId": "alpha", "outputs": ["alpha"], "revision": "5"}]}]
+    context = [
+        {**run, "bindings": [{"bindingId": "alpha", "outputs": ["alpha"], "revision": "6", "contextField": "context_alpha"}]}
+    ]
+    assert targets_from_environment({"CYCLOTRON_STANDING_RUNS": json.dumps(plain)})[0].bindings[0].context_field is None
+    binding = targets_from_environment({"CYCLOTRON_STANDING_RUNS": json.dumps(context)})[0].bindings[0]
+    assert binding.context_field == "context_alpha" and binding.revision == "6"
+    with pytest.raises(ValueError, match="configuration"):
+        bad = [{**run, "bindings": [{"bindingId": "alpha", "outputs": ["alpha"], "revision": "6", "contextField": ""}]}]
+        targets_from_environment({"CYCLOTRON_STANDING_RUNS": json.dumps(bad)})

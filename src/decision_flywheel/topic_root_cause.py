@@ -5,6 +5,7 @@ embedded and clustered, so the optimizer reads a handful of topics with counts i
 """
 
 import asyncio
+import inspect
 import json
 import random
 from collections import Counter
@@ -92,17 +93,22 @@ async def explain_errors(sampled, cutoff, explainer, budget, checkpoint_path, co
     return rows, failures
 
 
-def cluster_explanations(rows, topic_model, by_quadrant=True):
+async def _resolved(value):
+    return await value if inspect.isawaitable(value) else value
+
+
+async def cluster_explanations(rows, topic_model, by_quadrant=True):
     """``topic_model`` takes explanation rows and returns topics: label, cause, member item ids.
 
     Clustering each quadrant on its own keeps an error topic from absorbing the opposite error.
     """
     if not by_quadrant:
-        return topic_model(rows) if rows else []
+        return await _resolved(topic_model(rows)) if rows else []
     topics = []
     for quadrant in QUADRANTS:
         members = [row for row in rows if row["quadrant"] == quadrant]
-        topics.extend({**topic, "quadrant": quadrant} for topic in (topic_model(members) if members else []))
+        found = await _resolved(topic_model(members)) if members else []
+        topics.extend({**topic, "quadrant": quadrant} for topic in found)
     return topics
 
 
@@ -129,7 +135,7 @@ async def run_topic_analysis(
 ):
     sampled = sample_per_quadrant(records, cutoff, maximum_per_quadrant, seed)
     rows, failures = await explain_errors(sampled, cutoff, explainer, budget, checkpoint_path)
-    topics = cluster_explanations(rows, topic_model, by_quadrant)
+    topics = await cluster_explanations(rows, topic_model, by_quadrant)
     return {
         "confusion": confusion_counts(records, cutoff),
         "sampled": {quadrant: len(members) for quadrant, members in sampled.items()},
@@ -180,17 +186,19 @@ def _spherical_k_means(vectors, cluster_count, seed, rounds=25):
 
 
 def k_means_topic_model(embed, label, explain_cause, budget, maximum_topics=8, minimum_topic_size=3, seed=0):
-    """Topics from numpy alone: embed the explanations, cluster them on the unit sphere, then one label call and one
+    """The returned model is a coroutine function; ``embed``, ``label`` and ``explain_cause`` may be plain or async.
+
+    Topics from numpy alone: embed the explanations, cluster them on the unit sphere, then one label call and one
     cause call per topic. Clusters smaller than ``minimum_topic_size`` are left out as noise, as Biblicus does."""
     import numpy
 
     label, explain_cause = counted_calls(budget, label), counted_calls(budget, explain_cause)
 
-    def model(rows):
+    async def model(rows):
         if len(rows) < minimum_topic_size:
             return []
         texts = [row["explanation"] for row in rows]
-        vectors = _unit_rows(numpy.asarray(embed(texts), dtype=float))
+        vectors = _unit_rows(numpy.asarray(await _resolved(embed(texts)), dtype=float))
         cluster_count = max(1, min(maximum_topics, len(rows) // (minimum_topic_size + 2)))
         assignments, centers = _spherical_k_means(vectors, cluster_count, seed)
         topics = []
@@ -200,11 +208,11 @@ def k_means_topic_model(embed, label, explain_cause, budget, maximum_topics=8, m
                 continue
             closest = members[numpy.argsort(-(vectors[members] @ centers[index]))]
             exemplars = [texts[position] for position in closest]
-            topic_label = label([], exemplars[:5])
+            topic_label = await _resolved(label([], exemplars[:5]))
             topics.append(
                 {
                     "label": topic_label,
-                    "cause": explain_cause(topic_label, exemplars[:6]),
+                    "cause": await _resolved(explain_cause(topic_label, exemplars[:6])),
                     "item_ids": [rows[position]["item_id"] for position in closest],
                     "member_count": len(members),
                 }

@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "event_id": "9460a023-a3f9-414e-9a92-2664de91c2aa",
+  "issue_id": "decision-flywheel-7695909f-ceed-40d7-b498-fd71b0569955",
+  "event_type": "comment_added",
+  "occurred_at": "2026-12-14T12:12:41.830Z",
+  "actor_id": "home",
+  "payload": {
+    "comment_id": "97efa001-f241-49c9-bed6-5195e7da6a1a",
+    "comment_author": "home"
+  }
+}

@@ -172,3 +172,32 @@ def test_identical_questions_are_asked_separately_unless_sharing_is_requested():
     assert "owners" not in legacy and len(legacy["questions"]) == 4
     sharing, _ = batch_request(configs, Item("target", {"text": "Target"}), {"a": [], "b": []}, share_questions=True)
     assert len(sharing["questions"]) == 3
+
+
+def test_a_classifiers_own_context_is_shown_to_it_alone_and_leaves_the_shared_target():
+    from .batched_classification import batch_request
+
+    task = DecisionTask("decision", ("yes", "no"), "Relevant?")
+    configurations = {
+        "a": ClassifierConfig(task, context_field="context_a"),
+        "b": ClassifierConfig(task, context_field="context_b"),
+        "c": ClassifierConfig(task),
+    }
+    target = Item("t", {"text": "A paper", "context_a": "A's clusters", "context_b": "B's clusters"})
+    request, _ = batch_request(configurations, target, {"a": [], "b": [], "c": []})
+    state = request["state"]
+    assert state["target"] == {"text": "A paper"}  # neither publication's context is in the shared target
+    assert state["classifiers"]["a"]["context"] == "A's clusters" and state["classifiers"]["b"]["context"] == "B's clusters"
+    assert "context" not in state["classifiers"]["c"]
+    instructions = {key: question["instructions"] for key, question in request["questions"].items()}
+    assert sum("context says where the target falls" in text for text in instructions.values()) == 2
+
+
+def test_a_target_without_context_makes_the_request_it_always_made():
+    from .batched_classification import batch_request
+
+    task = DecisionTask("decision", ("yes", "no"), "Relevant?")
+    target = Item("t", {"text": "A paper"})
+    plain, _ = batch_request({"a": ClassifierConfig(task)}, target, {"a": []})
+    declared, _ = batch_request({"a": ClassifierConfig(task, context_field=None)}, target, {"a": []})
+    assert plain == declared

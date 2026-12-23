@@ -20,3 +20,18 @@ def test_a_step_outside_any_job_logs_nothing(capsys):
         pass
     phase("root_flush")
     assert capsys.readouterr().out == ""
+
+
+def test_a_job_that_outlives_its_stall_interval_writes_every_threads_stack_to_stderr(capfd):
+    import time
+
+    with job("j", stall_seconds=0.05):
+        time.sleep(0.3)
+    err = capfd.readouterr().err
+    assert "most recent call first" in err and "decision_phases_test" in err
+
+
+def test_a_job_that_ends_in_time_writes_no_stack(capfd):
+    with job("j", stall_seconds=5):
+        pass
+    assert capfd.readouterr().err == ""

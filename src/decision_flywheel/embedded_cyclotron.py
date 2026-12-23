@@ -156,6 +156,7 @@ class Cyclotron:
         max_superseded_passes: int = 3,
         storage=None,
         failed_decision_attempts: int | None = None,
+        context_fields: Mapping[str, str] | None = None,
     ):
         if not isinstance(definition, CyclotronDefinition):
             raise ValueError("definition must be a CyclotronDefinition")
@@ -169,6 +170,13 @@ class Cyclotron:
         ):
             raise ValueError("seed_rubrics maps classifier ids to rubric text")
         self.seed_rubrics = seed_rubrics
+        # Trusted per-classifier context fields (publication bindings). Policy, not identity: left out of the definition fingerprint, like the sibling policy.
+        context_fields = dict(context_fields or {})
+        if set(context_fields) - {spec.id for spec in definition.classifiers} or any(
+            not isinstance(f, str) or not f.strip() for f in context_fields.values()
+        ):
+            raise ValueError("context_fields maps classifier ids to item field names")
+        self.context_fields = context_fields
         from .priming_context import encode_priming
 
         self.priming_redaction = tuple(redact)

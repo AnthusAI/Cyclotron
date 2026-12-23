@@ -50,6 +50,14 @@ FEEDBACK_KEYS = {"bindingRevision", "itemId", "itemRevision", "output", "label"}
 REVIEWER_KEYS = {CONTRACT: {"editor"}, DECISION_CONTRACT: {"caller", "reviewer"}}
 
 
+def check_context_fields(values, target, requested):
+    """An item may carry only the context fields of the bindings it is decided for: another publication's context would reach this decision's classifiers' siblings."""
+    declared = {b.context_field for b in target.bindings if b.context_field}
+    allowed = {b.context_field for b in target.bindings if b.context_field and b.publication_id in requested}
+    if set(values) & (declared - allowed):
+        raise ValueError("the item carries the context of a publication that is not in this request")
+
+
 def _text(value, name, *, required=True):
     if not isinstance(value, str) or (required and not value.strip()):
         raise HTTPException(400, f"{name} must be text")
@@ -140,6 +148,7 @@ def install_machine_routes(app, runtime):
         try:
             inputs = [row["config"].get("input_field", "text") for row in run["config"]["classifiers"]]
             item_id, values = validate_item(payload["item"], inputs)
+            check_context_fields(values, target, {publication})
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
         command = {"publication": publication, "bindingRevision": binding.revision, "item": {"id": item_id, "values": values}}
@@ -323,6 +332,7 @@ def install_machine_routes(app, runtime):
         try:
             inputs = [row["config"].get("input_field", "text") for row in run["config"]["classifiers"]]
             item_id, values = validate_item(payload["item"], inputs)
+            check_context_fields(values, target, set(bindings))
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from None
         command = {"bindings": bindings, "item": {"id": item_id, "values": values}}

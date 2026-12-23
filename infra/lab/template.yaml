@@ -72,6 +72,21 @@ Parameters:
   RetrainingCentralEndpoint:
     Type: String
     Description: The central API the retraining task configuration names, passed at deploy; the task does not call it for its own work
+  OpenAIAuthMode:
+    Type: String
+    Default: stored_key
+    AllowedValues:
+    - stored_key
+    - workload_identity
+    Description: How the retraining task reaches OpenAI. stored_key reads cyclotron/providers/openai-optimizer; workload_identity exchanges a short-lived AWS web identity token. Never a fallback from one to the other
+  OpenAIIdentityProviderId:
+    Type: String
+    Default: ''
+    Description: OpenAI workload identity provider id (an identifier, not a secret); required when OpenAIAuthMode is workload_identity
+  OpenAIServiceAccountId:
+    Type: String
+    Default: ''
+    Description: OpenAI service account id the retraining role maps to (an identifier, not a secret); required when OpenAIAuthMode is workload_identity
 Outputs:
   BackendOrigin:
     Value:
@@ -570,7 +585,7 @@ Resources:
     Properties:
       Code:
         S3Bucket: cdk-hnb659fds-assets-682849160744-us-east-1
-        S3Key: cyclotron-console/backend/0266f3f575cdf938f5159b683b272bb9da2c5a2533c21109e086b854c75ec6df
+        S3Key: cyclotron-console/backend/08ab00c09f9679899cea4849d06cdd7efdca905d47fbcc696de21c9125a1d50b
       FunctionName: cyclotron-console-bff
       Handler: decision_flywheel.cloud_entry.bff_handler
       MemorySize: 3008
@@ -696,7 +711,7 @@ Resources:
     Properties:
       Code:
         S3Bucket: cdk-hnb659fds-assets-682849160744-us-east-1
-        S3Key: cyclotron-console/backend/0266f3f575cdf938f5159b683b272bb9da2c5a2533c21109e086b854c75ec6df
+        S3Key: cyclotron-console/backend/08ab00c09f9679899cea4849d06cdd7efdca905d47fbcc696de21c9125a1d50b
       FunctionName: cyclotron-console-worker
       Handler: decision_flywheel.cloud_entry.worker_handler
       MemorySize: 3008
@@ -952,6 +967,14 @@ Resources:
             Action: secretsmanager:GetSecretValue
             Resource:
               Fn::Sub: arn:${AWS::Partition}:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:cyclotron/providers/openai-optimizer-??????
+          - Effect: Allow
+            Action: sts:GetWebIdentityToken
+            Resource: '*'
+            Condition:
+              ForAllValues:StringEquals:
+                sts:IdentityTokenAudience: https://api.openai.com/v1
+              NumericLessThanEquals:
+                sts:DurationSeconds: 300
   RetrainingTaskDefinition:
     Type: AWS::ECS::TaskDefinition
     Properties:
@@ -1037,10 +1060,19 @@ Resources:
         - Name: CYCLOTRON_PACKAGE_BUCKET
           Value: cdk-hnb659fds-assets-682849160744-us-east-1
         - Name: CYCLOTRON_PACKAGE_KEY
-          Value: cyclotron-console/backend/0266f3f575cdf938f5159b683b272bb9da2c5a2533c21109e086b854c75ec6df
+          Value: cyclotron-console/backend/08ab00c09f9679899cea4849d06cdd7efdca905d47fbcc696de21c9125a1d50b
         - Name: CYCLOTRON_RETRAIN_ROLE_ARN
           Value:
             Fn::Sub: arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cyclotron-retraining-task
+        - Name: OPENAI_AUTH_MODE
+          Value:
+            Ref: OpenAIAuthMode
+        - Name: OPENAI_IDENTITY_PROVIDER_ID
+          Value:
+            Ref: OpenAIIdentityProviderId
+        - Name: OPENAI_SERVICE_ACCOUNT_ID
+          Value:
+            Ref: OpenAIServiceAccountId
   RetrainingCheckSchedule:
     Type: AWS::Events::Rule
     Properties:
