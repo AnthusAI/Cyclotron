@@ -56,6 +56,21 @@ def _text(value, name, *, required=True):
     return value
 
 
+RECORDERS = ("person", "agent", "automatic")
+
+
+def _recorded_by(value):
+    """Who recorded a label: ``{"kind": "person" | "agent" | "automatic", "agent": optional name}``. Optional, and
+    never a reason to refuse or drop the label: it only orders which votes are explained first."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) - {"kind", "agent"} or value.get("kind") not in RECORDERS:
+        raise HTTPException(400, "recordedBy must be {kind: person|agent|automatic, agent?: text}")
+    if "agent" in value:
+        _text(value["agent"], "recordedBy agent")
+    return value
+
+
 def install_machine_routes(app, runtime):
     def resolve(request, publication):
         try:
@@ -161,8 +176,10 @@ def install_machine_routes(app, runtime):
     async def feedback(role, session, account, target, binding, run, store, request_id, payload, contract):
         try:
             fields = FEEDBACK_KEYS | REVIEWER_KEYS[contract]
-            if not (set(payload) == fields or set(payload) == fields | {"comment"}):
+            optional = {"comment", "recordedBy"}
+            if not (fields <= set(payload) <= fields | optional):
                 raise HTTPException(400, "feedback payload fields are fixed")
+            recorded_by = _recorded_by(payload.get("recordedBy"))
             if payload["bindingRevision"] != binding.revision:
                 raise HTTPException(409, "publication binding changed")
             if contract == DECISION_CONTRACT:
@@ -197,6 +214,7 @@ def install_machine_routes(app, runtime):
                 "machine": {"principal": role, "session": session},
                 # Stored under Papyrus's field names whichever contract the caller spoke; history keeps one shape.
                 "editor": {"site": site, "subject": subject, "asserted": True},
+                **({"recordedBy": recorded_by} if recorded_by else {}),
                 "requestId": request_id,
             }
             identity = "machine-feedback:" + sha256(f"{target.run_id}:{request_id}".encode()).hexdigest()

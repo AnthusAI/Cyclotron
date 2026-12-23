@@ -158,3 +158,17 @@ def test_identical_embeddings_do_not_break_the_seeding_of_clusters():
         CallBudget(50),
     )(rows)
     assert sum(topic["member_count"] for topic in topics) == 12
+
+
+def test_people_are_sampled_first_and_everyone_else_fills_the_rest():
+    records = (
+        [LabeledPrediction(f"agent-{i}", "t", True, 0.1, "", "agent") for i in range(6)]
+        + [LabeledPrediction(f"unknown-{i}", "t", True, 0.1, "", None) for i in range(3)]
+        + [LabeledPrediction(f"person-{i}", "t", True, 0.1, "", "person") for i in range(4)]
+    )
+    small = sample_per_quadrant(records, CUTOFF, 3, "seed")["false_negative"]
+    assert {r.item_id.split("-")[0] for r in small} == {"person"}
+    larger = sample_per_quadrant(records, CUTOFF, 9, "seed")["false_negative"]
+    assert len(larger) == 9
+    assert [r.item_id.split("-")[0] for r in larger[:4]] == ["person"] * 4
+    assert {r.item_id.split("-")[0] for r in larger[4:]} <= {"agent", "unknown"}

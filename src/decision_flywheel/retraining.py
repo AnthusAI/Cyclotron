@@ -85,7 +85,7 @@ class RetrainingState:
 
 def refresh_votes(store, run_id, list_id, state):
     """Bring the state up to the run's events: each voted item's current label, explanation and live decision."""
-    touched, cursor = {}, state["cursor"]
+    touched, recorders, cursor = {}, {}, state["cursor"]
     while True:
         rows = store.events(run_id, after=cursor, limit=1000)
         if not rows:
@@ -95,6 +95,7 @@ def refresh_votes(store, run_id, list_id, state):
             payload = row.get("payload") or {}
             if payload.get("kind") == FEEDBACK:
                 touched[(payload["output"], payload["itemId"])] = payload["itemRevision"]
+                recorders[(payload["output"], payload["itemId"])] = (payload.get("recordedBy") or {}).get("kind")
     state["cursor"] = cursor
     for (output, item_id), revision in touched.items():
         current = [row for row in store.item_labels(list_id, item_id, revision) if row["classifier_id"] == output]
@@ -114,6 +115,7 @@ def refresh_votes(store, run_id, list_id, state):
             "revision": revision,
             "label": latest["label"],
             "comment": latest["comment"] or "",
+            "recordedBy": recorders[(output, item_id)] if (output, item_id) in recorders else known.get("recordedBy"),
             "decided": decided or (known.get("decided") if same_revision else None),
             "lookedUp": same_revision and known.get("lookedUp", False),
         }
@@ -356,7 +358,14 @@ def full_votes(store, list_id, state):
     votes = {}
     for output, rows in state["votes"].items():
         votes[output] = tuple(
-            Vote(output, item_id, _values(store, list_id, item_id, row["revision"]), row["label"], row["comment"])
+            Vote(
+                output,
+                item_id,
+                _values(store, list_id, item_id, row["revision"]),
+                row["label"],
+                row["comment"],
+                row.get("recordedBy"),
+            )
             for item_id, row in rows.items()
         )
     return votes

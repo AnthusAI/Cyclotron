@@ -46,6 +46,7 @@ def records_for_output(output_votes, state_votes, positive_label, input_field):
                 vote.label == positive_label,
                 1.0 if decided["label"] == positive_label else 0.0,
                 vote.comment,
+                vote.recorded_by,
             )
         )
     return records
