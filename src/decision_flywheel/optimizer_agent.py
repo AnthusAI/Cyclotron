@@ -248,6 +248,12 @@ class OptimizerAgent:
                     "The only allowed dynamic input is current_datetime; [] removes it. "
                     "This alternative keeps all questions, rubric and examples fixed while code evaluates the input change."
                 )
+        if briefing.payload.get("current", {}).get("root_cause_topics"):
+            instructions += (
+                "\nroot_cause_topics summarizes, across all voted items, why the live decisions and the editors' votes "
+                "differ: its confusion matrix counts each kind of agreement and error, and each topic names a shared cause "
+                "with its count and example explanations. Address the largest error topics; do not chase single items."
+            )
         phase = briefing.payload.get("current", {}).get("diagnosis_phase")
         if phase is not None:
             if phase not in DIAGNOSIS_INSTRUCTIONS:
