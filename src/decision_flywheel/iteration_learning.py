@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .bounded_answers import answers_for
 from .candidate_fitting import fit_candidate
 from .embedded_cyclotron import Cyclotron
 from .flywheel import FittedClassifier, _normalized_text, _restore, development_assignment
@@ -37,15 +38,13 @@ def _bind(engine, pools):
     engine.shared.bind_context({cid: wheel.active.config for cid, wheel in engine.wheels.items()}, pools)
 
 
-async def _labels(wheel, version, rows, pool, now):
+async def _labels(wheel, version, rows, pool, now, *, phase="score"):
     """What ``version`` says about each voted row: its fitted classifier when it has one, else the decision answer."""
-    decided = {}
-    for row in rows:
-        batch = await wheel._answers(version.config, row.item, pool, now)
-        decided[row.item.id] = (
-            version.head.predict(wheel._features(version.config, batch)) if version.head else batch.answers["decision"].label
-        )
-    return decided
+    batches = await answers_for(wheel, version.config, [row.item for row in rows], pool, now, phase=phase)
+    return {
+        row.item.id: (version.head.predict(wheel._features(version.config, batch)) if version.head else batch.answers["decision"].label)
+        for row, batch in zip(rows, batches)
+    }
 
 
 def _one_per_text(votes, task):
