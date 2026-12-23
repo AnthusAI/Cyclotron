@@ -100,7 +100,9 @@ def test_a_configuration_without_context_keeps_its_fingerprint_and_one_with_cont
 
     task = DecisionTask("decision", ("yes", "no"), "Relevant?")
     plain = ClassifierConfig(task, rubric="r")
-    stored = {key: value for key, value in asdict(plain).items() if key != "context_field"}   # what every stored configuration was fingerprinted from before the field existed
+    stored = {
+        key: value for key, value in asdict(plain).items() if key != "context_field"
+    }  # what every stored configuration was fingerprinted from before the field existed
     before = hashlib.sha256(json.dumps(stored, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
     assert plain.fingerprint == before
     assert ClassifierConfig(task, rubric="r", context_field="context_a").fingerprint != before

@@ -34,7 +34,9 @@ def feature_context_identity(model_identity, configs, training):
 
 
 class SharedDecisions:
-    def __init__(self, path, model, *, max_requests, observer, share_supporting_questions=False, storage=None, context_fields=None):
+    def __init__(
+        self, path, model, *, max_requests, observer, share_supporting_questions=False, storage=None, context_fields=None
+    ):
         self.model, self.max_requests, self.observer = model, max_requests, observer
         # {classifier id: item field}: that classifier's own context (trusted binding configuration, never a stored classifier setting).
         self.context_fields = dict(context_fields or {})
@@ -94,7 +96,9 @@ class SharedDecisions:
         }
         if not wanted:
             return configs
-        return {name: replace(config, context_field=wanted[name]) if name in wanted else config for name, config in configs.items()}
+        return {
+            name: replace(config, context_field=wanted[name]) if name in wanted else config for name, config in configs.items()
+        }
 
     def scope(self, identifier, config, training):
         return ({**self.context_configs, identifier: config}, {**self.context_training, identifier: tuple(training)})
@@ -123,7 +127,12 @@ class SharedDecisions:
         options = options or CacheOptions()
         now = now or datetime.now(timezone.utc)
         request, identities, composition = batch_request(
-            self.contextual(configs, target), target, training, now=now, share_questions=self.share_supporting_questions, with_composition=True
+            self.contextual(configs, target),
+            target,
+            training,
+            now=now,
+            share_questions=self.share_supporting_questions,
+            with_composition=True,
         )
         self.validate_capabilities(request)
         fingerprint = key({"model": self.model.model_identity, "request": request})
@@ -218,7 +227,13 @@ class SharedDecisions:
                     fingerprint = shared.prepared[child][2]
                 else:
                     configs, pools = shared.scope(identifier, config, training)
-                    request, _ = batch_request(shared.contextual(configs, target), target, pools, now=now, share_questions=shared.share_supporting_questions)
+                    request, _ = batch_request(
+                        shared.contextual(configs, target),
+                        target,
+                        pools,
+                        now=now,
+                        share_questions=shared.share_supporting_questions,
+                    )
                     fingerprint = key({"model": shared.model.model_identity, "request": request})
                 return fingerprint
 
@@ -256,7 +271,13 @@ class SharedDecisions:
                     else shared.scope(identifier, config, training)
                 )
                 if getattr(shared.model, "capabilities", None) is not None:
-                    request, _ = batch_request(shared.contextual(configs, target), target, pools, now=now, share_questions=shared.share_supporting_questions)
+                    request, _ = batch_request(
+                        shared.contextual(configs, target),
+                        target,
+                        pools,
+                        now=now,
+                        share_questions=shared.share_supporting_questions,
+                    )
                     shared.validate_capabilities(request)
                 if (
                     cache_options.policy == "refresh"

@@ -391,6 +391,40 @@ def test_authorized_job_and_original_actor_commit_together_and_cannot_be_rebound
     assert [row["jobId"] for row in seen["runQueue"]] == [job["id"]]
 
 
+def test_two_callers_queueing_at_once_both_get_their_job_instead_of_a_catalog_changed_refusal(monkeypatch):
+    """Two monitors post a decision at the same moment: the second one's write loses to the first one's, and is
+    applied again on the new head instead of refusing with 409 "catalog changed" (Papyrus PPY-e8c737)."""
+    import asyncio
+
+    from .queued_account_authorization_test import fixture
+    from .storage_errors import StorageConflict
+
+    monkeypatch.setattr("decision_flywheel.storage_errors.time.sleep", lambda seconds: None)
+    boundary, _, _, actor, _ = fixture()
+    s = store()
+    run = s.create_run("Live", "live", {})
+    actor = asyncio.run(
+        boundary.capture(boundary.sessions.get_ref(actor.session_ref), actor.account_id, run["id"], actor.binding)
+    )
+    other = store(journal(s.journal.payloads.client, name="console"))
+    real, raced = s.journal.commit, []
+
+    def another_caller_lands_first(expected, value):
+        if not raced:
+            raced.append(other.enqueue_authorized_command(run["id"], "machine:monitor-b", "prepare", {}, actor))
+            raise StorageConflict("a competing writer moved the head")
+        return real(expected, value)
+
+    monkeypatch.setattr(s.journal, "commit", another_caller_lands_first)
+    mine = s.enqueue_authorized_command(run["id"], "machine:monitor-a", "prepare", {}, actor)
+    theirs = raced[0]
+    assert mine["id"] != theirs["id"]
+    fresh = store(journal(s.journal.payloads.client, name="console"))
+    assert {job["id"] for job in fresh.jobs(run["id"], results=False)} == {mine["id"], theirs["id"]}
+    assert fresh.command_envelope(mine["id"])[1] == actor and fresh.command_envelope(theirs["id"])[1] == actor
+    assert s.enqueue_authorized_command(run["id"], "machine:monitor-a", "prepare", {}, actor) == mine
+
+
 def test_legacy_jobs_have_no_invented_actor_and_cannot_enter_authorized_worker():
     s = store()
     run = s.create_run("Live", "live", {})

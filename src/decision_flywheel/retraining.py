@@ -25,6 +25,7 @@ from .lab_decisions import runtime_reader
 from .machine_access import MachineActor
 from .optimizer_agent import OptimizerAgent
 from .retrain_trigger import STARTING_REQUIREMENT, LiveDecision, next_requirement, retrain_due
+from .retraining_root_cause import root_causes_for_due_outputs
 from .storage_errors import StorageConflict
 from .vote_examples import Vote
 
@@ -424,7 +425,18 @@ def submit_adoption(runtime, target, iteration, *, principal):
     return store.enqueue_authorized_command(target.run_id, "retrain:" + iteration["id"], WRITTEN, command, actor)
 
 
-def retrain(runtime, target, *, model, optimizer, principal, directory, transport=None):
+def retrain(
+    runtime,
+    target,
+    *,
+    model,
+    optimizer,
+    principal,
+    directory,
+    transport=None,
+    root_cause=None,
+    root_cause_skipped_reason="not configured",
+):
     """One task's whole job. Writes the result to the state, including when nothing was accepted."""
     store = runtime.console(target.account_id)
     config = store.run(target.run_id)["config"]
@@ -435,6 +447,15 @@ def retrain(runtime, target, *, model, optimizer, principal, directory, transpor
     votes = full_votes(store, config["item_list_id"], current)
     definition, rubrics = definition_of(config)
     priming, parent, live = live_store(runtime, target.account_id, config)
+    if root_cause is None:
+        root_causes, root_cause_record = (
+            {},
+            {output: {"status": "skipped", "reason": root_cause_skipped_reason} for output in due},
+        )
+    else:
+        root_causes, root_cause_record = asyncio.run(
+            root_causes_for_due_outputs(root_cause, due, votes, current["votes"], {s.id: s for s in definition.classifiers})
+        )
     plan = IterationPlan(
         identity=str(uuid4()),
         definition=definition,
@@ -444,6 +465,7 @@ def retrain(runtime, target, *, model, optimizer, principal, directory, transpor
         due=due,
         parent=parent,
         live=live,
+        root_causes=root_causes,
     )
     result = asyncio.run(learn_iteration(plan, model, optimizer, directory))
     summary = {
@@ -453,8 +475,19 @@ def retrain(runtime, target, *, model, optimizer, principal, directory, transpor
         "siblings": result.get("siblings", {}),
         "reason": result.get("reason"),
         "calls": {"decision": getattr(model, "requests", None), "optimizer": getattr(transport, "calls", None)},
+        "rootCauses": root_cause_record,
     }
-    print(json.dumps({"event": "retraining_learned", "run": target.run_id, "accepted": result["record"] is not None, "calls": summary["calls"]}), flush=True)
+    print(
+        json.dumps(
+            {
+                "event": "retraining_learned",
+                "run": target.run_id,
+                "accepted": result["record"] is not None,
+                "calls": summary["calls"],
+            }
+        ),
+        flush=True,
+    )
     if result["record"] is None:
 
         def refused(value):
@@ -558,6 +591,27 @@ def run_within(seconds, work, on_failure, *, leave=os._exit):
     timer.cancel()
 
 
+def openai_root_cause(transport):
+    """The root cause step, or None and the reason where the task's package has no numpy.
+
+    Embeddings come from OpenAI, not a local model: a local model means torch and sentence-transformers, hundreds of
+    megabytes in a package that is deliberately small. The step is capped at 20 embedding calls (see RootCauseSettings).
+    """
+    try:
+        import numpy
+    except ModuleNotFoundError:
+        print(json.dumps({"event": "root_cause_unavailable", "reason": "numpy is not in the package"}), flush=True)
+        return None, "numpy is not in the package"
+
+    from .retraining_root_cause import OpenAIRootCause
+
+    async def embed(texts):
+        reply = await transport.async_client.embeddings.create(model="text-embedding-3-small", input=list(texts), dimensions=384)
+        return numpy.array([row.embedding for row in reply.data])
+
+    return OpenAIRootCause(transport, embed), None
+
+
 def main():
     """The Fargate task's entry point."""
     from .cloud_entry import runtime
@@ -579,10 +633,13 @@ def main():
     )
 
     def work():
+        root_cause, skipped_reason = openai_root_cause(transport)
         with tempfile.TemporaryDirectory() as directory:
             retrain(
                 host,
                 target,
+                root_cause=root_cause,
+                root_cause_skipped_reason=skipped_reason,
                 model=Deadlined(model, MODEL_CALL_SECONDS),
                 optimizer=OptimizerAgent(transport, observer=log_optimizer_event, call_seconds=OPTIMIZER_DEADLINE_SECONDS),
                 transport=transport,

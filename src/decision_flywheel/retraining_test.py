@@ -437,6 +437,103 @@ def test_a_single_publication_decision_is_read_like_a_shared_one():
     )
 
 
+class RecordingLuna(Luna):
+    briefings_with_root_causes = 0
+
+    def __call__(self, messages):
+        if "root_cause_topics" in json.dumps(messages):
+            type(self).briefings_with_root_causes += 1
+        return super().__call__(messages)
+
+
+class ScriptedRootCauseTransport:
+    def __init__(self):
+        self.calls = 0
+
+    async def acomplete(self, messages):
+        self.calls += 1
+        system = messages[0]["content"]
+        if "agree or differ" in system:
+            return SimpleNamespace(content=json.dumps({"explanation": "the decision missed a hard to see feature"}))
+        field = "label" if "label" in system else "cause"
+        return SimpleNamespace(content=json.dumps({field: "scripted " + field}))
+
+
+async def scripted_embedding(texts):
+    import numpy
+
+    return numpy.array([[len(text) % 7, len(text) % 5, 1.0] for text in texts])
+
+
+def test_a_retrain_hands_the_prompt_writer_topics_of_why_decisions_and_votes_differ(identity, monkeypatch, tmp_path):
+    pytest.importorskip("numpy")
+
+    from .retraining_root_cause import OpenAIRootCause, RootCauseSettings
+
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+    transport = ScriptedRootCauseTransport()
+    root_cause = OpenAIRootCause(
+        transport,
+        scripted_embedding,
+        RootCauseSettings(maximum_per_quadrant=5, maximum_calls=60),
+    )
+    RecordingLuna.briefings_with_root_causes = 0
+    summary = retrain(
+        worker,
+        target,
+        model=SameProvider(),
+        optimizer=OptimizerAgent(RecordingLuna()),
+        principal=ROLE,
+        directory=tmp_path,
+        root_cause=root_cause,
+    )
+    ran = summary["rootCauses"]["alpha"]
+    assert ran["status"] == "ran" and sum(ran["confusion"].values()) == 24
+    assert 0 < ran["embeddingCalls"] <= 20 and ran["estimatedCostDollars"] >= 0
+    assert 0 < transport.calls <= 60
+    assert RecordingLuna.briefings_with_root_causes > 0
+
+
+def test_a_failing_root_cause_step_does_not_fail_the_retrain(identity, monkeypatch, tmp_path):
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+
+    class Broken:
+        async def analyze(self, output, records):
+            raise RuntimeError("provider down")
+
+    summary = retrain(
+        worker,
+        target,
+        model=SameProvider(),
+        optimizer=OptimizerAgent(Luna()),
+        principal=ROLE,
+        directory=tmp_path,
+        root_cause=Broken(),
+    )
+    assert summary["rootCauses"]["alpha"] == {"status": "failed", "reason": "RuntimeError"}
+    assert summary["report"]["alpha"]["acceptance"]["accepted"]
+
+
+def test_a_retrain_without_the_step_says_why_it_was_skipped(identity, monkeypatch, tmp_path):
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+    summary = retrain(
+        worker,
+        target,
+        model=SameProvider(),
+        optimizer=OptimizerAgent(Luna()),
+        principal=ROLE,
+        directory=tmp_path,
+        root_cause_skipped_reason="numpy is not in the package",
+    )
+    assert summary["rootCauses"]["alpha"] == {"status": "skipped", "reason": "numpy is not in the package"}
+
+
 def test_the_openai_optimizer_declares_a_briefing_budget_inside_the_providers_limits():
     from .adapters.openai_optimizer import INPUT_TOKEN_LIMIT, MESSAGE_CHAR_LIMIT, OpenAIOptimizer
 

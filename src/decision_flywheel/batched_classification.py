@@ -59,7 +59,11 @@ def batch_request(configurations, target, training, *, now=None, share_questions
     questions, identities, owners, examples = {}, {}, {}, {}
     # A classifier's own context field is shown to that classifier alone: it leaves the shared target, so one publication's context never reaches another's decision.
     own_context = {identifier: config.context_field for identifier, config in configurations.items() if config.context_field}
-    carried = {identifier: field for identifier, field in own_context.items() if isinstance(target.values.get(field), str) and target.values[field].strip()}
+    carried = {
+        identifier: field
+        for identifier, field in own_context.items()
+        if isinstance(target.values.get(field), str) and target.values[field].strip()
+    }
     shared, asked = (shared_questions(configurations) if share_questions else {}), {}
     for identifier, config in configurations.items():
         if not isinstance(identifier, str) or not identifier:

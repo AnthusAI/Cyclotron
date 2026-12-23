@@ -172,7 +172,9 @@ class Cyclotron:
         self.seed_rubrics = seed_rubrics
         # Trusted per-classifier context fields (publication bindings). Policy, not identity: left out of the definition fingerprint, like the sibling policy.
         context_fields = dict(context_fields or {})
-        if set(context_fields) - {spec.id for spec in definition.classifiers} or any(not isinstance(f, str) or not f.strip() for f in context_fields.values()):
+        if set(context_fields) - {spec.id for spec in definition.classifiers} or any(
+            not isinstance(f, str) or not f.strip() for f in context_fields.values()
+        ):
             raise ValueError("context_fields maps classifier ids to item field names")
         self.context_fields = context_fields
         from .priming_context import encode_priming

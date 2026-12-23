@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "event_id": "1c87aa0f-76c4-4b73-b9ac-9bb2fce95f18",
+  "issue_id": "decision-flywheel-7c72fe51-c126-41c7-8584-756580a8145c",
+  "event_type": "comment_added",
+  "occurred_at": "2026-12-10T16:25:16.688Z",
+  "actor_id": "home",
+  "payload": {
+    "comment_id": "547ace72-1de6-4e05-996c-837fc65c001f",
+    "comment_author": "home",
+    "agent": {
+      "platform": "claude_code",
+      "model": "Claude Opus 5.5",
+      "name": "Cyclotron Failed Decisions"
+    }
+  }
+}

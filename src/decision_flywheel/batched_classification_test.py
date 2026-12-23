@@ -186,7 +186,7 @@ def test_a_classifiers_own_context_is_shown_to_it_alone_and_leaves_the_shared_ta
     target = Item("t", {"text": "A paper", "context_a": "A's clusters", "context_b": "B's clusters"})
     request, _ = batch_request(configurations, target, {"a": [], "b": [], "c": []})
     state = request["state"]
-    assert state["target"] == {"text": "A paper"}   # neither publication's context is in the shared target
+    assert state["target"] == {"text": "A paper"}  # neither publication's context is in the shared target
     assert state["classifiers"]["a"]["context"] == "A's clusters" and state["classifiers"]["b"]["context"] == "B's clusters"
     assert "context" not in state["classifiers"]["c"]
     instructions = {key: question["instructions"] for key, question in request["questions"].items()}

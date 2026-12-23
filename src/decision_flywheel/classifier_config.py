@@ -59,7 +59,7 @@ class ClassifierConfig:
     def fingerprint(self):
         content = asdict(self)
         if content["context_field"] is None:
-            del content["context_field"]   # a configuration without context keeps the fingerprint it always had
+            del content["context_field"]  # a configuration without context keeps the fingerprint it always had
         encoded = json.dumps(content, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
         return hashlib.sha256(encoded.encode()).hexdigest()
 
@@ -97,7 +97,13 @@ class ClassifierConfig:
                 built.append(DecisionTask(raw["name"], raw["labels"], raw["instructions"], self.task.input_field))
             tasks = tuple(built)
         return ClassifierConfig(
-            self.task, proposal.get("rubric", self.rubric), tuple(examples), tasks, tuple(dynamic), self.fingerprint, self.context_field
+            self.task,
+            proposal.get("rubric", self.rubric),
+            tuple(examples),
+            tasks,
+            tuple(dynamic),
+            self.fingerprint,
+            self.context_field,
         )
 
     def _pool(self, training: Sequence[LabeledItem]) -> dict[str, LabeledItem]:
@@ -135,7 +141,11 @@ class ClassifierConfig:
 
     def state(self, target_values: Mapping[str, object], examples: Sequence[dict], *, now: datetime | None = None) -> dict:
         state = {"target": dict(target_values), "rubric": self.rubric, "examples": list(examples)}
-        if self.context_field is not None and isinstance(target_values.get(self.context_field), str) and target_values[self.context_field].strip():
+        if (
+            self.context_field is not None
+            and isinstance(target_values.get(self.context_field), str)
+            and target_values[self.context_field].strip()
+        ):
             state["context"] = target_values[self.context_field]
         if "current_datetime" in self.dynamic_elements:
             if now is None or now.tzinfo is None or now.utcoffset() is None:

@@ -16,7 +16,9 @@ from contextvars import ContextVar
 _job = ContextVar("decision_phase_job", default=None)
 
 
-STALL_SECONDS = 120  # A decision normally takes seconds. Past this, every thread's stack is written to the log, and again each interval.
+STALL_SECONDS = (
+    120  # A decision normally takes seconds. Past this, every thread's stack is written to the log, and again each interval.
+)
 
 
 @contextmanager

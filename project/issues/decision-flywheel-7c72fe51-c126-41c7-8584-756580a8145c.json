@@ -3,7 +3,7 @@
   "title": "A failed decision is retried, not cached; a decision starts only with time for its provider call",
   "description": "",
   "type": "bug",
-  "status": "in_progress",
+  "status": "closed",
   "priority": 1,
   "assignee": null,
   "creator": null,
@@ -22,11 +22,23 @@
         "model": "Claude Opus 5.5",
         "name": "Cyclotron Failed Decisions"
       }
+    },
+    {
+      "id": "547ace72-1de6-4e05-996c-837fc65c001f",
+      "author": "home",
+      "text": "Merged as #209 (d8ca065). Deployed 2026-12-10 11:05 ET via change set failed-retry-d8ca065 (package be434c55..., record #210). Verified: hn re-posts of 4 items refused earlier today (hn-50408729, -50389923, -50427486, -50377111) all completed with fresh provider calls; 2 machines-on-machines includes delivered as References.",
+      "created_at": "2026-12-10T16:25:16.688187Z",
+      "comment_type": "default",
+      "agent": {
+        "platform": "claude_code",
+        "model": "Claude Opus 5.5",
+        "name": "Cyclotron Failed Decisions"
+      }
     }
   ],
   "created_at": "2026-12-10T15:12:02.899725Z",
-  "updated_at": "2026-12-10T15:12:36.213143Z",
-  "closed_at": null,
+  "updated_at": "2026-12-10T17:10:54.672381Z",
+  "closed_at": "2026-12-10T17:10:54.671979Z",
   "agent": {
     "platform": "claude_code",
     "model": "Claude Opus 5.5",
