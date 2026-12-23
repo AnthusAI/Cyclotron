@@ -57,6 +57,7 @@ def stage_briefing(wheel, stage, training, development, protected, extra=None):
             "selection_policy": asdict(wheel.selection_policy) if wheel.selection_policy else None,
             "stage": stage,
             **({"example_experiments": measurements} if stage == "examples" else {}),
+            **({"root_cause_topics": wheel.root_cause_topics} if getattr(wheel, "root_cause_topics", None) else {}),
             **(wheel.sibling_briefing() if stage == "questions" else {}),
             **(extra or {}),
         },

@@ -31,6 +31,7 @@ class IterationPlan:
     due: tuple  # The outputs whose votes are worth learning from now.
     parent: str | None = None  # The id of the iteration the live store decides with, or None before the first.
     live: dict = field(default_factory=dict)  # Each output's live version as stored, so learning starts exactly there.
+    root_causes: dict = field(default_factory=dict)  # Each due output's topics of why decisions and votes differ.
 
 
 def _bind(engine, pools):
@@ -71,7 +72,7 @@ async def _fit(wheel, config, pool):
     return candidate
 
 
-async def _learn_site(engine, pools, output, incoming, votes, seed, now, report):
+async def _learn_site(engine, pools, output, incoming, votes, seed, now, report, root_causes=None):
     """One due site's whole iteration. Returns its votes if accepted, or None with the version left as it was.
 
     ``incoming`` is the live version, with its fitted classifier when it has one: that is what the new one must face.
@@ -99,6 +100,7 @@ async def _learn_site(engine, pools, output, incoming, votes, seed, now, report)
     wheel._activate(FittedClassifier(narrowed, training_evidence=incoming.training_evidence))
     pools[output] = training
     _bind(engine, pools)
+    wheel.root_cause_topics = root_causes
     wheel.set_optimizer_context(
         [row.context["human_feedback"] for row in (*training, *development) if row.context.get("human_feedback")],
         evaluation_context_exposed=False,
@@ -187,7 +189,15 @@ async def learn_iteration(plan: IterationPlan, model, optimizer, directory) -> d
                     )
             for output in plan.due:
                 rows = await _learn_site(
-                    engine, pools, output, incoming[output], plan.votes[output], plan.definition.seed, now, report
+                    engine,
+                    pools,
+                    output,
+                    incoming[output],
+                    plan.votes[output],
+                    plan.definition.seed,
+                    now,
+                    report,
+                    plan.root_causes.get(output),
                 )
                 if rows is not None:
                     adopted[output] = rows

@@ -24,6 +24,7 @@ from .lab_decisions import runtime_reader
 from .machine_access import MachineActor
 from .optimizer_agent import OptimizerAgent
 from .retrain_trigger import STARTING_REQUIREMENT, LiveDecision, next_requirement, retrain_due
+from .retraining_root_cause import root_causes_for_due_outputs
 from .storage_errors import StorageConflict
 from .vote_examples import Vote
 
@@ -404,7 +405,7 @@ def submit_adoption(runtime, target, iteration, *, principal):
     return store.enqueue_authorized_command(target.run_id, "retrain:" + iteration["id"], WRITTEN, command, actor)
 
 
-def retrain(runtime, target, *, model, optimizer, principal, directory, transport=None):
+def retrain(runtime, target, *, model, optimizer, principal, directory, transport=None, root_cause=None):
     """One task's whole job. Writes the result to the state, including when nothing was accepted."""
     store = runtime.console(target.account_id)
     config = store.run(target.run_id)["config"]
@@ -415,6 +416,13 @@ def retrain(runtime, target, *, model, optimizer, principal, directory, transpor
     votes = full_votes(store, config["item_list_id"], current)
     definition, rubrics = definition_of(config)
     priming, parent, live = live_store(runtime, target.account_id, config)
+    root_causes = (
+        asyncio.run(
+            root_causes_for_due_outputs(root_cause, due, votes, current["votes"], {s.id: s for s in definition.classifiers})
+        )
+        if root_cause is not None
+        else {}
+    )
     plan = IterationPlan(
         identity=str(uuid4()),
         definition=definition,
@@ -424,6 +432,7 @@ def retrain(runtime, target, *, model, optimizer, principal, directory, transpor
         due=due,
         parent=parent,
         live=live,
+        root_causes=root_causes,
     )
     result = asyncio.run(learn_iteration(plan, model, optimizer, directory))
     summary = {
@@ -433,6 +442,7 @@ def retrain(runtime, target, *, model, optimizer, principal, directory, transpor
         "siblings": result.get("siblings", {}),
         "reason": result.get("reason"),
         "calls": {"decision": getattr(model, "requests", None), "optimizer": getattr(transport, "calls", None)},
+        "rootCauses": {output: row["confusion"] for output, row in root_causes.items()},
     }
     print(json.dumps({"event": "retraining_learned", "run": target.run_id, "accepted": result["record"] is not None}))
     if result["record"] is None:
@@ -471,6 +481,24 @@ def optimizer_transport(secrets_client_factory):
     )
 
 
+def openai_root_cause(transport):
+    """The root cause step, or None where Biblicus is not installed in the task's image."""
+    try:
+        from biblicus.analysis.reinforcement_memory import EmbedFn  # noqa: F401
+    except ModuleNotFoundError:
+        print(json.dumps({"event": "root_cause_unavailable"}), flush=True)
+        return None
+    import numpy
+
+    from .retraining_root_cause import OpenAIRootCause
+
+    def embed(texts):
+        reply = transport.client.embeddings.create(model="text-embedding-3-small", input=list(texts), dimensions=384)
+        return numpy.array([row.embedding for row in reply.data])
+
+    return OpenAIRootCause(transport, embed)
+
+
 def main():
     """The Fargate task's entry point."""
     from .cloud_entry import runtime
@@ -488,6 +516,7 @@ def main():
         retrain(
             host,
             target,
+            root_cause=openai_root_cause(transport),
             model=Deadlined(model, MODEL_CALL_SECONDS),
             optimizer=OptimizerAgent(transport),
             transport=transport,
