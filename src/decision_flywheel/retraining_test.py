@@ -56,7 +56,7 @@ class Ecs:
         self.started.append(kwargs)
 
 
-async def voted_run(http, worker, sent, count, *, start=0):
+async def voted_run(http, worker, sent, count, *, start=0, recorded_by=None):
     """Decide items numbered up to ``count`` and vote on each for the output ``alpha``."""
     for n in range(start, count):
         word = "yes" if n % 2 else "no"
@@ -75,6 +75,7 @@ async def voted_run(http, worker, sent, count, *, start=0):
                     "label": "include" if n % 2 else "exclude",
                     "comment": "said why",
                     "editor": {"site": "alpha", "subject": "editor"},
+                    **({"recordedBy": recorded_by(n)} if recorded_by else {}),
                 },
                 "fb-" + uuid4().hex,
             ),
@@ -82,13 +83,13 @@ async def voted_run(http, worker, sent, count, *, start=0):
         assert response.status_code == 200, response.text
 
 
-def prepared(identity, monkeypatch, count):
+def prepared(identity, monkeypatch, count, recorded_by=None):
     (bff, worker, model, store, config, account, *_, sent, targets, app), wrapped = fixture(identity, monkeypatch)
     targets[0] = replace(targets[0], model_identity=model.model_identity)
 
     async def go():
         async with client(wrapped, config, account) as http:
-            await voted_run(http, worker, sent, count)
+            await voted_run(http, worker, sent, count, recorded_by=recorded_by)
 
     asyncio.run(go())
     return worker, store, config, account, sent, targets[0], wrapped, model
@@ -532,6 +533,31 @@ def test_a_retrain_without_the_step_says_why_it_was_skipped(identity, monkeypatc
         root_cause_skipped_reason="numpy is not in the package",
     )
     assert summary["rootCauses"]["alpha"] == {"status": "skipped", "reason": "numpy is not in the package"}
+
+
+def test_who_recorded_a_vote_is_kept_for_ordering_and_never_decides_whether_it_counts(identity, monkeypatch, tmp_path):
+    kinds = {0: {"kind": "person"}, 1: {"kind": "agent", "agent": "Claude"}}
+    worker, store, config, account, sent, target, wrapped, model = prepared(
+        identity, monkeypatch, 24, recorded_by=lambda n: kinds.get(n)
+    )
+    check_run(worker, target, Ecs(), SETTINGS)
+    state = RetrainingState(worker, account, target.run_id).read().value
+    recorded = {item_id: row["recordedBy"] for item_id, row in state["votes"]["alpha"].items()}
+    assert recorded["hn-0"] == "person" and recorded["hn-1"] == "agent" and recorded["hn-2"] is None
+    assert len(recorded) == 24
+    monkeypatch.undo()
+    summary = retrain(worker, target, model=SameProvider(), optimizer=OptimizerAgent(Luna()), principal=ROLE, directory=tmp_path)
+    assert summary["report"]["alpha"]["votes"] == 24
+
+
+def test_a_malformed_recorder_never_loses_the_label(identity, monkeypatch, tmp_path):
+    worker, store, config, account, sent, target, wrapped, model = prepared(
+        identity, monkeypatch, 4, recorded_by=lambda n: {"kind": "robot"}
+    )
+    check_run(worker, target, Ecs(), SETTINGS)
+    state = RetrainingState(worker, account, target.run_id).read().value
+    assert len(state["votes"]["alpha"]) == 4
+    assert {row["recordedBy"] for row in state["votes"]["alpha"].values()} == {None}
 
 
 def test_the_openai_optimizer_declares_a_briefing_budget_inside_the_providers_limits():

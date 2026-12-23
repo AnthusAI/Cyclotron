@@ -64,6 +64,25 @@ def _text(value, name, *, required=True):
     return value
 
 
+RECORDERS = ("person", "agent", "automatic")
+
+
+def _recorded_by(value):
+    """Who recorded a label: ``{"kind": "person" | "agent" | "automatic", "agent": optional name}``, and why it was ignored.
+
+    Optional, and never a reason to refuse or drop a label: a missing or malformed value counts the label as recorded
+    by an unknown recorder, and a malformed one is named in the response and the log. It only orders which votes are
+    explained first.
+    """
+    if value is None:
+        return None, None
+    if isinstance(value, dict) and not set(value) - {"kind", "agent"} and value.get("kind") in RECORDERS:
+        if "agent" not in value or isinstance(value["agent"], str):
+            return value, None
+    print(json.dumps({"event": "feedback_recorded_by_ignored", "reason": "malformed recordedBy"}), flush=True)
+    return None, "recordedBy was ignored: expected {kind: person|agent|automatic, agent?: text}"
+
+
 def install_machine_routes(app, runtime):
     def resolve(request, publication):
         try:
@@ -170,8 +189,10 @@ def install_machine_routes(app, runtime):
     async def feedback(role, session, account, target, binding, run, store, request_id, payload, contract):
         try:
             fields = FEEDBACK_KEYS | REVIEWER_KEYS[contract]
-            if not (set(payload) == fields or set(payload) == fields | {"comment"}):
+            optional = {"comment", "recordedBy"}
+            if not (fields <= set(payload) <= fields | optional):
                 raise HTTPException(400, "feedback payload fields are fixed")
+            recorded_by, recorded_by_warning = _recorded_by(payload.get("recordedBy"))
             if payload["bindingRevision"] != binding.revision:
                 raise HTTPException(409, "publication binding changed")
             if contract == DECISION_CONTRACT:
@@ -206,6 +227,7 @@ def install_machine_routes(app, runtime):
                 "machine": {"principal": role, "session": session},
                 # Stored under Papyrus's field names whichever contract the caller spoke; history keeps one shape.
                 "editor": {"site": site, "subject": subject, "asserted": True},
+                **({"recordedBy": recorded_by} if recorded_by else {}),
                 "requestId": request_id,
             }
             identity = "machine-feedback:" + sha256(f"{target.run_id}:{request_id}".encode()).hexdigest()
@@ -238,6 +260,7 @@ def install_machine_routes(app, runtime):
             "itemRevision": revision,
             "label": vote["label"],
             "recordedAs": "human-label",
+            **({"warning": recorded_by_warning} if recorded_by_warning else {}),
             "asserted": {"machine": role, "caller": site, "reviewer": subject}
             if contract == DECISION_CONTRACT
             else {"machine": role, "editor": {"site": site, "subject": subject}},

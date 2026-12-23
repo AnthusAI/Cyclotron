@@ -1046,7 +1046,7 @@ class DecisionFlywheel:
             texts.update(own_texts)
         for row in (*training, *development):
             if row.source != "trusted":
-                raise ValueError("only trusted human labels may be used")
+                raise ValueError("only trusted labels may be used: a person's, or an agent's recorded on a person's behalf")
             task.validate_label(row.label)
         for row in training:
             p = propensities.get(row.item.id)

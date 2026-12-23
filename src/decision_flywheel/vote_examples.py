@@ -21,6 +21,9 @@ class Vote:
     values: Mapping
     label: str
     comment: str = ""
+    recorded_by: str | None = (
+        None  # "person", "agent" or "automatic"; None when the site did not say. Never a reason to drop a vote.
+    )
 
 
 def split_votes(votes: Sequence[Vote], seed: str, *, rate: float = EVALUATION_RATE):

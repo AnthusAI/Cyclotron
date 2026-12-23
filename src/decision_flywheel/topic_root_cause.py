@@ -26,6 +26,7 @@ class LabeledPrediction:
     human_label: bool
     predicted_probability: float
     human_explanation: str = ""
+    recorded_by: str | None = None
 
 
 def quadrant_of(record, cutoff):
@@ -44,8 +45,11 @@ def sample_per_quadrant(records, cutoff, maximum_per_quadrant, seed):
     sampled = {}
     for quadrant in QUADRANTS:
         members = sorted((r for r in records if quadrant_of(r, cutoff) == quadrant), key=lambda r: r.item_id)
-        random.Random(f"{seed}:{quadrant}").shuffle(members)
-        sampled[quadrant] = members[:maximum_per_quadrant]
+        people = [r for r in members if r.recorded_by == "person"]
+        others = [r for r in members if r.recorded_by != "person"]
+        random.Random(f"{seed}:{quadrant}:people").shuffle(people)
+        random.Random(f"{seed}:{quadrant}:others").shuffle(others)
+        sampled[quadrant] = [*people, *others][:maximum_per_quadrant]
     return sampled
 
 
