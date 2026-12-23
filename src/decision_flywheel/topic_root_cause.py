@@ -92,9 +92,18 @@ async def explain_errors(sampled, cutoff, explainer, budget, checkpoint_path, co
     return rows, failures
 
 
-def cluster_explanations(rows, topic_model):
-    """``topic_model`` takes explanation rows and returns topics: label, cause, member item ids."""
-    return topic_model(rows) if rows else []
+def cluster_explanations(rows, topic_model, by_quadrant=True):
+    """``topic_model`` takes explanation rows and returns topics: label, cause, member item ids.
+
+    Clustering each quadrant on its own keeps an error topic from absorbing the opposite error.
+    """
+    if not by_quadrant:
+        return topic_model(rows) if rows else []
+    topics = []
+    for quadrant in QUADRANTS:
+        members = [row for row in rows if row["quadrant"] == quadrant]
+        topics.extend({**topic, "quadrant": quadrant} for topic in (topic_model(members) if members else []))
+    return topics
 
 
 def summarize_topics(topics, rows, exemplars_per_topic=2):
@@ -106,6 +115,7 @@ def summarize_topics(topics, rows, exemplars_per_topic=2):
             {
                 "label": topic["label"],
                 "cause": topic.get("cause"),
+                "quadrant": topic.get("quadrant"),
                 "count": topic.get("member_count", len(members)),
                 "by_quadrant": dict(Counter(member["quadrant"] for member in members)),
                 "exemplars": [member["explanation"] for member in members[:exemplars_per_topic]],
@@ -114,10 +124,12 @@ def summarize_topics(topics, rows, exemplars_per_topic=2):
     return sorted(summary, key=lambda topic: -topic["count"])
 
 
-async def run_topic_analysis(records, cutoff, maximum_per_quadrant, seed, explainer, topic_model, budget, checkpoint_path):
+async def run_topic_analysis(
+    records, cutoff, maximum_per_quadrant, seed, explainer, topic_model, budget, checkpoint_path, by_quadrant=True
+):
     sampled = sample_per_quadrant(records, cutoff, maximum_per_quadrant, seed)
     rows, failures = await explain_errors(sampled, cutoff, explainer, budget, checkpoint_path)
-    topics = cluster_explanations(rows, topic_model)
+    topics = cluster_explanations(rows, topic_model, by_quadrant)
     return {
         "confusion": confusion_counts(records, cutoff),
         "sampled": {quadrant: len(members) for quadrant, members in sampled.items()},

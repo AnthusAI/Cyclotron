@@ -105,3 +105,21 @@ def test_biblicus_adapter_clusters_offline_with_counted_calls(tmp_path):
     topics = model(rows)
     assert topics
     assert budget.calls_made == 2 * len(topics)
+
+
+def test_each_quadrant_is_clustered_on_its_own(tmp_path):
+    quadrants_seen_by_topic_model = []
+
+    def recording_topic_model(rows):
+        quadrants_seen_by_topic_model.append({row["quadrant"] for row in rows})
+        return fake_topic_model(rows)
+
+    report = asyncio.run(
+        run_topic_analysis(
+            make_records(), CUTOFF, 4, "seed", fake_explainer, recording_topic_model, CallBudget(1000), tmp_path / "ck.jsonl"
+        )
+    )
+    assert all(len(quadrants) == 1 for quadrants in quadrants_seen_by_topic_model)
+    assert all(
+        topic["quadrant"] in {"true_positive", "false_positive", "false_negative", "true_negative"} for topic in report["topics"]
+    )

@@ -43,12 +43,30 @@ def main():
     parser.add_argument("--seed", default="topic-rca-trial-1")
     parser.add_argument("--checkpoint", default="topic_rca_checkpoint.jsonl")
     parser.add_argument("--output", default="topic_rca_report.json")
+    parser.add_argument("--call-log", default="topic_rca_calls.jsonl")
+    parser.add_argument("--pooled", action="store_true", help="cluster all quadrants together")
     arguments = parser.parse_args()
 
     from biblicus.analysis.reinforcement_memory import sentence_transformer_embedder
 
     asynchronous, synchronous, model = build_clients(arguments.model)
     budget = CallBudget(arguments.max_calls)
+
+    def log_call(kind, reply):
+        usage = reply.usage
+        cost = (usage.prompt_tokens * 0.10 + usage.completion_tokens * 0.50) / 1_000_000
+        with open(arguments.call_log, "a") as handle:
+            handle.write(
+                json.dumps(
+                    {
+                        "kind": kind,
+                        "input_tokens": usage.prompt_tokens,
+                        "output_tokens": usage.completion_tokens,
+                        "estimated_cost_dollars": cost,
+                    }
+                )
+                + "\n"
+            )
 
     async def explainer(record, quadrant):
         relation = "agree" if quadrant in ("true_positive", "true_negative") else "disagree"
@@ -58,10 +76,12 @@ def main():
             + f"Human label relevant: {record.human_label}\nHuman reason: {record.human_explanation}\n\nStory:\n{record.text[:4000]}"
         )
         reply = await asynchronous.chat.completions.create(model=model, messages=[{"role": "user", "content": prompt}])
+        log_call("explanation", reply)
         return reply.choices[0].message.content.strip()
 
     def ask(prompt):
         reply = synchronous.chat.completions.create(model=model, messages=[{"role": "user", "content": prompt}])
+        log_call("topic", reply)
         return reply.choices[0].message.content.strip()
 
     def label(keywords, exemplars):
@@ -85,6 +105,7 @@ def main():
             topic_model,
             budget,
             arguments.checkpoint,
+            by_quadrant=not arguments.pooled,
         )
     )
     report["seconds"] = round(time.monotonic() - started, 1)
