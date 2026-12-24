@@ -58,3 +58,22 @@ def test_progress_lines_say_how_long_the_phase_has_taken_and_how_many_questions_
     line = json.loads(capsys.readouterr().out.splitlines()[-1])
     assert line["phase"] == "fit" and line["done"] == line["of"] == 100 and line["questions"] == 3
     assert line["elapsedSeconds"] >= 0 and line["meanCallSeconds"] > 0
+
+
+def test_each_phase_announces_how_big_its_requests_are(capsys):
+    import json
+
+    from .classifier_config import ClassifierConfig
+    from .models import DecisionTask, Item, LabeledItem
+
+    task = DecisionTask("decision", ("include", "exclude"), "Relevant?")
+    pool = tuple(
+        LabeledItem(Item(f"e{n}", {"text": f"story {n}", "title": "t" * 2000}), "include" if n % 2 else "exclude", "trusted")
+        for n in range(100)
+    )
+    config = ClassifierConfig(task, example_ids=tuple(row.item.id for row in pool))
+    asyncio.run(answers_for(_Wheel(), config, [Item("target", {"text": "x"})], pool, None, phase="fit", concurrency=2))
+    announced = [json.loads(line) for line in capsys.readouterr().out.splitlines() if '"retraining_phase"' in line]
+    assert announced[0]["examplesConfigured"] == 100
+    assert 0 < announced[0]["examplesShown"] < 100
+    assert announced[0]["requestBytes"] <= 65536
