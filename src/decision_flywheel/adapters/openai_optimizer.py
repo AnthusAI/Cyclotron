@@ -12,6 +12,9 @@ INPUT_TOKEN_LIMIT = 922_000
 MESSAGE_CHAR_LIMIT = 10_485_760
 CHARS_PER_TOKEN_FLOOR = 2
 HEADROOM = 0.8  # for the system prompt and the reply
+# The size of request this provider has been seen to accept from the hosted task, about 100,000 tokens. A request near
+# the provider's own limit ended in a connection error before any HTTP status, so briefings stay far under it.
+PROVEN_BRIEFING_CHARS = 400_000
 
 
 def note_failure(error):
@@ -33,7 +36,9 @@ def note_failure(error):
 
 class OpenAIOptimizer:
     # The most characters of briefing this provider accepts; callers that build a briefing bound it to this.
-    briefing_chars = int(min(INPUT_TOKEN_LIMIT * CHARS_PER_TOKEN_FLOOR, MESSAGE_CHAR_LIMIT) * HEADROOM)
+    briefing_chars = min(
+        int(min(INPUT_TOKEN_LIMIT * CHARS_PER_TOKEN_FLOOR, MESSAGE_CHAR_LIMIT) * HEADROOM), PROVEN_BRIEFING_CHARS
+    )
 
     def __init__(self, client, *, model: str, max_calls: int = 10, async_client=None):
         if not isinstance(model, str) or not model.strip():

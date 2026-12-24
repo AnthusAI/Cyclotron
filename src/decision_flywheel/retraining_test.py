@@ -561,11 +561,18 @@ def test_a_malformed_recorder_never_loses_the_label(identity, monkeypatch, tmp_p
 
 
 def test_the_openai_optimizer_declares_a_briefing_budget_inside_the_providers_limits():
-    from .adapters.openai_optimizer import INPUT_TOKEN_LIMIT, MESSAGE_CHAR_LIMIT, OpenAIOptimizer
+    from .adapters.openai_optimizer import INPUT_TOKEN_LIMIT, MESSAGE_CHAR_LIMIT, PROVEN_BRIEFING_CHARS, OpenAIOptimizer
 
     budget = OpenAIOptimizer(object(), model="m").briefing_chars
     assert 0 < budget < MESSAGE_CHAR_LIMIT
     assert budget < INPUT_TOKEN_LIMIT * 2
+    assert budget <= PROVEN_BRIEFING_CHARS
+
+
+def test_the_hosted_optimizer_agent_reports_the_proven_briefing_budget():
+    from .adapters.openai_optimizer import PROVEN_BRIEFING_CHARS, OpenAIOptimizer
+
+    assert OptimizerAgent(OpenAIOptimizer(None, model="m", async_client=object())).briefing_chars == PROVEN_BRIEFING_CHARS
 
 
 def test_optimizer_requests_are_printed_to_the_task_log_without_their_text(capsys):
