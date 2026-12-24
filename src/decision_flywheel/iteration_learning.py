@@ -347,6 +347,8 @@ async def learn_iteration(plan: IterationPlan, model, optimizer, directory, maxi
                 examples={output: pools[output] for output in adopted},
                 voted=[row.item.id for rows in adopted.values() for row in rows],
                 acceptance={output: report[output]["acceptance"] for output in adopted},
+                previous_versions=incoming,
+                previous_examples={cid: plan.priming.get(cid, []) for cid in engine.wheels},
             )
     finally:
         engine.close()
