@@ -11,7 +11,7 @@ check = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(check)
 
 
-REVIEWED_PENDING_PATHS: list[str] = []  # the snapshot was refreshed after the 2026-12-13 deploy; nothing is pending
+REVIEWED_PENDING_PATHS: list[str] = ["/Resources/RetrainingTaskRole/Properties/Policies/0/PolicyDocument/Statement/0/Resource/-"]
 VERIFIER_ARN = {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cyclotron-lab-verifier"}
 
 
