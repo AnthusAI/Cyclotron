@@ -447,6 +447,7 @@ def retrain(
     root_cause_skipped_reason="not configured",
     only_outputs=None,
     maximum_requests=None,
+    check_siblings=True,
 ):
     """One task's whole job. Writes the result to the state, including when nothing was accepted."""
     store = runtime.console(target.account_id)
@@ -482,7 +483,9 @@ def retrain(
             live=live,
             root_causes=root_causes,
         )
-        result = await learn_iteration(plan, model, optimizer, directory, maximum_requests=maximum_requests)
+        result = await learn_iteration(
+            plan, model, optimizer, directory, maximum_requests=maximum_requests, check_siblings=check_siblings
+        )
         return plan, result, root_cause_record
 
     plan, result, root_cause_record = asyncio.run(root_causes_then_learn())
@@ -494,6 +497,7 @@ def retrain(
         "reason": result.get("reason"),
         "calls": {"decision": getattr(model, "requests", None), "optimizer": getattr(transport, "calls", None)},
         "rootCauses": root_cause_record,
+        "siblingCheck": "on" if check_siblings else "skipped",
     }
     print(
         json.dumps(
@@ -642,6 +646,11 @@ def maximum_requests_from(environment):
     return int(text) if text else None
 
 
+def sibling_check_from(environment):
+    """Whether the outputs not being retrained are scored before and after, to catch harm to them. On unless turned off."""
+    return environment.get("CYCLOTRON_RETRAIN_SKIP_SIBLING_CHECK", "").strip().lower() not in {"1", "true", "yes"}
+
+
 def main():
     """The Fargate task's entry point."""
     from .cloud_entry import runtime
@@ -677,6 +686,7 @@ def main():
                 directory=directory,
                 only_outputs=outputs_restriction_from(os.environ),
                 maximum_requests=maximum_requests_from(os.environ),
+                check_siblings=sibling_check_from(os.environ),
             )
 
     run_within(RUN_SECONDS, work, lambda failure: record_failure(host, target, failure))
