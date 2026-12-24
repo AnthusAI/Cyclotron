@@ -77,13 +77,13 @@ def test_a_duplicate_of_a_proposed_or_live_element_is_refused():
     assert len(accepted) == 1 and refused[0]["reason"] == "duplicates an element already proposed or live"
 
 
-def test_a_site_may_have_at_most_ten_elements_from_its_policy():
+def test_a_site_may_have_as_many_elements_from_its_policy_as_it_states_rules():
     rows = [
         element(name=f"launch-{n}", instructions=f"Is this story launch number {chr(97 + n)} for a product or model?")
         for n in range(12)
     ]
     accepted, refused = propose(rows)
-    assert len(accepted) == 10 and [row["reason"] for row in refused] == ["more elements than a site may have"] * 2
+    assert len(accepted) == 12 and refused == []
 
 
 def test_no_policy_means_no_call_and_no_elements():
