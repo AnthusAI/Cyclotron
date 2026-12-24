@@ -27,10 +27,33 @@ def concurrency_from(environment):
     return value
 
 
+def announce_request_size(config, items, training, now, phase, questions):
+    """Say once per phase how big each request is: the version's examples, how many fit, and the bytes sent."""
+    compose = getattr(config, "compose", None)
+    if compose is None or not items:
+        return
+    _, composition = compose(items[0], training, now=now)
+    print(
+        json.dumps(
+            {
+                "event": "retraining_phase",
+                "phase": phase,
+                "items": len(items),
+                "questions": questions,
+                "examplesConfigured": len(getattr(config, "example_ids", ())),
+                "examplesShown": composition["examples_shown"],
+                "requestBytes": composition["request_bytes"],
+            }
+        ),
+        flush=True,
+    )
+
+
 async def answers_for(wheel, config, items, training, now, *, phase, concurrency=None):
     """``wheel._answers`` for each item, in order. The first failure is raised once the work in flight settles."""
     gate = asyncio.Semaphore(concurrency_from(os.environ) if concurrency is None else concurrency)
     questions = 1 + len(getattr(config, "tasks", ()))
+    announce_request_size(config, items, training, now, phase, questions)
     started, done, seconds_in_calls = time.monotonic(), 0, 0.0
 
     async def one(item):
