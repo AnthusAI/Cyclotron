@@ -769,3 +769,24 @@ def test_topics_of_why_decisions_differ_shrink_the_raw_evidence_in_the_briefing(
     assert briefing_budget(SimpleNamespace(optimizer=provider, root_cause_topics={"a": 1})) == ROOT_CAUSE_BRIEFING_CHARS
     assert briefing_budget(SimpleNamespace(optimizer=SimpleNamespace(), root_cause_topics={"a": 1})) == ROOT_CAUSE_BRIEFING_CHARS
     assert briefing_budget(SimpleNamespace(optimizer=SimpleNamespace(), root_cause_topics={})) is None
+
+
+def test_skipping_the_sibling_check_is_an_explicit_choice_recorded_in_the_summary(identity, monkeypatch, tmp_path):
+    from .retraining import sibling_check_from
+
+    assert sibling_check_from({}) is True
+    assert sibling_check_from({"CYCLOTRON_RETRAIN_SKIP_SIBLING_CHECK": "true"}) is False
+
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+    summary = retrain(
+        worker,
+        target,
+        model=SameProvider(),
+        optimizer=OptimizerAgent(Luna()),
+        principal=ROLE,
+        directory=tmp_path,
+        check_siblings=False,
+    )
+    assert summary["siblingCheck"] == "skipped" and summary["siblings"] == {}
