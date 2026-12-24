@@ -947,6 +947,8 @@ def test_an_adopted_iteration_can_be_put_back_with_no_model_call_and_put_forward
     from decision_flywheel.retraining import live_store
     from decision_flywheel.retraining_revert import revert_current_iteration
 
+
+def test_a_report_only_retrain_saves_the_result_and_the_candidate_and_adopts_nothing(identity, monkeypatch, tmp_path):
     worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
     ecs = Ecs()
     check_run(worker, target, ecs, SETTINGS)
@@ -994,6 +996,38 @@ def test_a_revert_refuses_before_anything_is_adopted_and_while_an_adoption_waits
 
     from decision_flywheel.retraining_revert import AdoptionStillWaiting, NothingAdopted, revert_current_iteration
 
+    live_before = RetrainingState(worker, account, target.run_id).read().value["current"]
+    summary = retrain(
+        worker,
+        target,
+        model=SameProvider(),
+        optimizer=OptimizerAgent(Luna()),
+        principal=ROLE,
+        directory=tmp_path,
+        report_only=True,
+    )
+    assert summary["report"]["alpha"]["acceptance"]["accepted"]
+    value = RetrainingState(worker, account, target.run_id).read().value
+    assert value["pending"] is None
+    assert value["current"] == live_before
+    row = value["history"][-1]
+    assert row["adoption"] == "report-only" and row["candidate"]["digest"] and row["at"]
+    assert row["candidate"]["length"] > 0
+    asyncio.run(worker.worker().sweep())
+    assert check_run(worker, target, ecs, SETTINGS)["due"] == []
+
+
+def test_report_only_is_a_setting_that_is_off_unless_named():
+    from decision_flywheel.retraining_limits import report_only_from
+
+    assert not report_only_from({})
+    assert not report_only_from({"CYCLOTRON_RETRAIN_REPORT_ONLY": "no"})
+    assert report_only_from({"CYCLOTRON_RETRAIN_REPORT_ONLY": " True "})
+
+
+def test_a_run_that_adopted_nothing_still_carries_the_time_it_ended(identity, monkeypatch, tmp_path):
+    import decision_flywheel.retraining as retraining_module
+
     worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
     check_run(worker, target, Ecs(), SETTINGS)
     monkeypatch.undo()
@@ -1032,3 +1066,11 @@ def test_a_task_started_to_revert_does_not_learn(monkeypatch):
     assert revert_requested({"CYCLOTRON_RETRAIN_ACTION": " revert "})
     assert reverting_outputs_from({"CYCLOTRON_RETRAIN_REVERT_OUTPUTS": "alpha, beta,"}) == ["alpha", "beta"]
     assert reverting_outputs_from({}) is None
+
+    async def learned_nothing(*arguments, **keywords):
+        return {"record": None, "report": {}, "reason": "no candidate beat the live version"}
+
+    monkeypatch.setattr(retraining_module, "learn_iteration", learned_nothing)
+    retrain(worker, target, model=SameProvider(), optimizer=OptimizerAgent(Luna()), principal=ROLE, directory=tmp_path)
+    row = RetrainingState(worker, account, target.run_id).read().value["history"][-1]
+    assert row["adoption"] == "not-accepted" and row["at"]

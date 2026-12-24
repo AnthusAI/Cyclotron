@@ -37,6 +37,7 @@ from .retraining_limits import (
     minimum_hours_between_from,
     minimum_new_disagreements_from,
     refuse_when_over_the_cap,
+    report_only_from,
     run_seconds_from,
 )
 from .retraining_root_cause import root_causes_for_due_outputs
@@ -524,6 +525,7 @@ def retrain(
     minimum_text_characters=0,
     maximum_dollars=None,
     progress_keeper=None,
+    report_only=False,
 ):
     """One task's whole job. Writes the result to the state, including when nothing was accepted."""
     store = runtime.console(target.account_id)
@@ -619,13 +621,25 @@ def retrain(
 
         def refused(value):
             value["started"], value["failures"] = None, 0
-            value["history"].append({**summary, "adoption": "not-accepted"})
+            value["history"].append({**summary, "adoption": "not-accepted", "at": datetime.now(timezone.utc).isoformat()})
             for output in due:  # What was just judged waits for new evidence before it is judged again.
                 value["seen"][output] = {vote.item_id: vote.label for vote in votes[output]}
 
         state.change(refused)
         return summary
     iteration = store_iteration(runtime, target, result["record"])
+    if report_only:
+
+        def reported(value):
+            value["started"], value["failures"] = None, 0
+            value["history"].append(
+                {**summary, "adoption": "report-only", "candidate": iteration, "at": datetime.now(timezone.utc).isoformat()}
+            )
+            for output in due:
+                value["seen"][output] = {vote.item_id: vote.label for vote in votes[output]}
+
+        state.change(reported)
+        return summary
     state.change(
         lambda value: value.update(
             started=None,
@@ -829,6 +843,7 @@ def main():
                 maximum_votes_per_output=maximum_votes_from(os.environ),
                 minimum_text_characters=minimum_text_characters_from(os.environ),
                 maximum_dollars=maximum_dollars_from(os.environ),
+                report_only=report_only_from(os.environ),
                 progress_keeper=keeper,
             )
 
