@@ -15,6 +15,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from hashlib import sha256
+from types import SimpleNamespace
 from uuid import uuid4
 
 from .bounded_answers import concurrency_from, widen_default_executor
@@ -26,6 +27,7 @@ from .journal import encode
 from .lab_decisions import runtime_reader
 from .machine_access import MachineActor
 from .optimizer_agent import OptimizerAgent
+from .policy_elements import propose_policy_elements
 from .retrain_trigger import STARTING_REQUIREMENT, LiveDecision, next_requirement, retrain_due
 from .retraining_root_cause import root_causes_for_due_outputs
 from .storage_errors import StorageConflict
@@ -364,6 +366,34 @@ def definition_of(config):
     return CyclotronDefinition(config["cyclotron_id"], tuple(specs), seed=config["seed"]), rubrics
 
 
+def policies_of(config):
+    """Each output's written policy as the application last handed it in, for outputs that have one."""
+    return {row["id"]: row["config"]["policy"] for row in config["classifiers"] if str(row["config"].get("policy") or "").strip()}
+
+
+async def policy_elements_for_due_outputs(root_cause, due, policies, live):
+    """Elements proposed from each due output's policy, and a record of what was proposed or refused (never the policy)."""
+    elements, record = {}, {}
+    for output in due:
+        policy = policies.get(output)
+        if not policy:
+            record[output] = {"status": "skipped", "reason": "no policy handed in"}
+            continue
+        if root_cause is None:
+            record[output] = {"status": "skipped", "reason": "no language model configured"}
+            continue
+        current = [SimpleNamespace(**task) for task in (live.get(output, {}).get("config", {}).get("tasks") or [])]
+        try:
+            accepted, refused = await propose_policy_elements(root_cause.transport, policy, current)
+        except Exception as error:
+            print(json.dumps({"event": "policy_elements_failed", "type": type(error).__name__}), flush=True)
+            record[output] = {"status": "failed", "type": type(error).__name__}
+            continue
+        elements[output] = accepted
+        record[output] = {"status": "proposed", "accepted": [e.name for e in accepted], "refused": refused}
+    return elements, record
+
+
 def without_near_empty_items(votes, definition, minimum_text_characters):
     """The votes whose item holds at least the given amount of text, and how many each output lost.
 
@@ -501,6 +531,7 @@ def retrain(
                 definition.seed,
                 maximum_votes_per_output,
             )
+        policy_elements, policy_record = await policy_elements_for_due_outputs(root_cause, due, policies_of(config), live)
         plan = IterationPlan(
             identity=str(uuid4()),
             definition=definition,
@@ -511,12 +542,13 @@ def retrain(
             parent=parent,
             live=live,
             root_causes=root_causes,
+            policy_elements=policy_elements,
             maximum_votes_per_output=maximum_votes_per_output,
         )
         result = await learn_iteration(plan, model, optimizer, directory, maximum_requests=maximum_requests)
-        return plan, result, root_cause_record
+        return plan, result, root_cause_record, policy_record
 
-    plan, result, root_cause_record = asyncio.run(root_causes_then_learn())
+    plan, result, root_cause_record, policy_record = asyncio.run(root_causes_then_learn())
     summary = {
         "id": plan.identity,
         "due": list(due),
@@ -525,6 +557,7 @@ def retrain(
         "reason": result.get("reason"),
         "calls": {"decision": getattr(model, "requests", None), "optimizer": getattr(transport, "calls", None)},
         "rootCauses": root_cause_record,
+        "policyElements": policy_record,
         "nearEmptyVotesSkipped": near_empty_votes_skipped,
     }
     print(

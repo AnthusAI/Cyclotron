@@ -834,6 +834,29 @@ def test_the_vote_ceiling_comes_from_the_environment_and_must_leave_enough_to_le
         maximum_votes_from({"CYCLOTRON_RETRAIN_MAXIMUM_VOTES_PER_OUTPUT": "10"})
 
 
+def test_the_policy_a_site_hands_in_becomes_proposed_elements_and_a_site_without_one_is_skipped():
+    from .policy_elements_test import LAUNCH_QUOTE, POLICY, Transport, element
+    from .retraining import policies_of, policy_elements_for_due_outputs
+
+    config = {
+        "classifiers": [
+            {"id": "alpha", "config": {"policy": POLICY}},
+            {"id": "beta", "config": {}},
+        ]
+    }
+    assert policies_of(config) == {"alpha": POLICY}
+    transport = Transport([element()])
+    elements, record = asyncio.run(
+        policy_elements_for_due_outputs(SimpleNamespace(transport=transport), ("alpha", "beta"), policies_of(config), {})
+    )
+    assert [e.name for e in elements["alpha"]] == ["is-a-launch-announcement"] and elements["alpha"][0].quote == LAUNCH_QUOTE
+    assert record["alpha"] == {"status": "proposed", "accepted": ["is-a-launch-announcement"], "refused": []}
+    assert record["beta"] == {"status": "skipped", "reason": "no policy handed in"}
+    assert (
+        asyncio.run(policy_elements_for_due_outputs(None, ("alpha",), {"alpha": POLICY}, {}))[1]["alpha"]["status"] == "skipped"
+    )
+
+
 def test_votes_on_near_empty_items_are_left_out_only_when_a_minimum_is_set():
     from .embedded_cyclotron import ClassifierSpec, CyclotronDefinition
     from .retraining import minimum_text_characters_from, without_near_empty_items
