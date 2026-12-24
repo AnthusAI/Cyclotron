@@ -832,3 +832,24 @@ def test_the_vote_ceiling_comes_from_the_environment_and_must_leave_enough_to_le
     assert maximum_votes_from({"CYCLOTRON_RETRAIN_MAXIMUM_VOTES_PER_OUTPUT": "1000"}) == 1000
     with pytest.raises(ValueError):
         maximum_votes_from({"CYCLOTRON_RETRAIN_MAXIMUM_VOTES_PER_OUTPUT": "10"})
+
+
+def test_votes_on_near_empty_items_are_left_out_only_when_a_minimum_is_set():
+    from .embedded_cyclotron import ClassifierSpec, CyclotronDefinition
+    from .retraining import minimum_text_characters_from, without_near_empty_items
+    from .vote_examples import Vote
+
+    definition = CyclotronDefinition(
+        "shared", (ClassifierSpec("alpha", ("include", "exclude"), "Relevant?", positive_label="include"),)
+    )
+    votes = {
+        "alpha": (
+            Vote("alpha", "stub", {"text": "A title only"}, "include"),
+            Vote("alpha", "story", {"text": "A real story " * 40}, "exclude"),
+        )
+    }
+    assert without_near_empty_items(votes, definition, 0) == (votes, {})
+    kept, skipped = without_near_empty_items(votes, definition, 300)
+    assert [vote.item_id for vote in kept["alpha"]] == ["story"] and skipped == {"alpha": 1}
+    assert minimum_text_characters_from({}) == 0
+    assert minimum_text_characters_from({"CYCLOTRON_RETRAIN_MINIMUM_TEXT_CHARACTERS": "300"}) == 300
