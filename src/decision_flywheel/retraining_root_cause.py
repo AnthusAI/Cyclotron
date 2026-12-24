@@ -162,4 +162,6 @@ async def root_causes_for_due_outputs(root_cause, due, votes, state_votes, specs
             "tokens": {**report["chatTokens"], "embedding": root_cause.embedding_tokens},
             "estimatedCostDollars": report["estimatedCostDollars"],
         }
+    for output, outcome in record.items():
+        print(json.dumps({"event": "root_cause_outcome", "output": output, **outcome}), flush=True)
     return found, record

@@ -694,3 +694,22 @@ def test_a_manual_run_names_its_outputs_and_call_ceiling_in_the_environment():
     assert outputs_restriction_from({"CYCLOTRON_RETRAIN_OUTPUTS": " a, b ,"}) == frozenset({"a", "b"})
     assert maximum_requests_from({}) is None
     assert maximum_requests_from({"CYCLOTRON_RETRAIN_MAXIMUM_REQUESTS": "4000"}) == 4000
+
+
+def test_every_root_cause_outcome_is_printed_to_the_task_log_so_a_failed_run_still_shows_it(capsys):
+    from .retraining_root_cause import root_causes_for_due_outputs
+
+    asyncio.run(
+        root_causes_for_due_outputs(
+            object(), ("alpha",), {}, {}, {"alpha": SimpleNamespace(positive_label="yes", input_field="text")}
+        )
+    )
+    printed = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+    assert printed == [
+        {
+            "event": "root_cause_outcome",
+            "output": "alpha",
+            "status": "skipped",
+            "reason": "no voted item has a live decision on record",
+        }
+    ]
