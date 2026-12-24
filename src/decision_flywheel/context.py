@@ -11,7 +11,7 @@ import unicodedata
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, lru_cache
 from typing import Protocol
 
 from .models import DecisionTask, Item, LabeledItem
@@ -32,9 +32,17 @@ def _text(item: Item, task: DecisionTask) -> str:
     return value
 
 
+@lru_cache(maxsize=65536)
+def _normalized(value: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
 def _normalized_text(item: Item, task: DecisionTask) -> str:
-    """Normalize text only for exact target-duplication exclusion."""
-    return " ".join(unicodedata.normalize("NFKC", _text(item, task)).casefold().split())
+    """Normalize text only for exact target-duplication exclusion.
+
+    Every target is compared with every configured example, so the same texts are normalized over and over.
+    """
+    return _normalized(_text(item, task))
 
 
 def _validated_candidate_pools(

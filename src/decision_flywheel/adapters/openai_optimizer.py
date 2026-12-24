@@ -25,6 +25,7 @@ def note_failure(error):
                 "type": type(error).__name__,
                 "status": getattr(error, "status_code", None),
                 "code": getattr(error, "code", None),
+                "cause": type(error.__cause__).__name__ if error.__cause__ is not None else None,
             }
         ),
         flush=True,

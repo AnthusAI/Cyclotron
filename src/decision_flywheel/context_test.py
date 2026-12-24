@@ -288,3 +288,12 @@ def test_a_fixed_list_fingerprint_is_deterministic_text_free_and_content_bound()
     assert FixedExampleList.from_configuration(first.metadata.configuration) == first
     assert first.example_ids == ("a-0", "a-1", "b-0", "b-1") and first.reserve_ids == ("a-5", "b-5")
     assert isinstance(first.examples[0], ExampleRef)
+
+
+def test_the_same_text_is_normalized_once_however_many_examples_are_compared_with_it():
+    from .context import _normalized
+
+    _normalized.cache_clear()
+    for _ in range(50):
+        assert _normalized("  Ｆull   Width\nTEXT ") == "full width text"
+    assert _normalized.cache_info().misses == 1

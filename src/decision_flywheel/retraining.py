@@ -460,27 +460,32 @@ def retrain(
     votes = full_votes(store, config["item_list_id"], current)
     definition, rubrics = definition_of(config)
     priming, parent, live = live_store(runtime, target.account_id, config)
-    if root_cause is None:
-        root_causes, root_cause_record = (
-            {},
-            {output: {"status": "skipped", "reason": root_cause_skipped_reason} for output in due},
+
+    async def root_causes_then_learn():
+        # One event loop for both: the provider's asynchronous client keeps connections bound to the loop that opened
+        # them, and a second asyncio.run would find them closed.
+        if root_cause is None:
+            root_causes = {}
+            root_cause_record = {output: {"status": "skipped", "reason": root_cause_skipped_reason} for output in due}
+        else:
+            root_causes, root_cause_record = await root_causes_for_due_outputs(
+                root_cause, due, votes, current["votes"], {s.id: s for s in definition.classifiers}
+            )
+        plan = IterationPlan(
+            identity=str(uuid4()),
+            definition=definition,
+            rubrics=rubrics,
+            priming=priming,
+            votes={spec.id: votes.get(spec.id, ()) for spec in definition.classifiers},
+            due=due,
+            parent=parent,
+            live=live,
+            root_causes=root_causes,
         )
-    else:
-        root_causes, root_cause_record = asyncio.run(
-            root_causes_for_due_outputs(root_cause, due, votes, current["votes"], {s.id: s for s in definition.classifiers})
-        )
-    plan = IterationPlan(
-        identity=str(uuid4()),
-        definition=definition,
-        rubrics=rubrics,
-        priming=priming,
-        votes={spec.id: votes.get(spec.id, ()) for spec in definition.classifiers},
-        due=due,
-        parent=parent,
-        live=live,
-        root_causes=root_causes,
-    )
-    result = asyncio.run(learn_iteration(plan, model, optimizer, directory, maximum_requests=maximum_requests))
+        result = await learn_iteration(plan, model, optimizer, directory, maximum_requests=maximum_requests)
+        return plan, result, root_cause_record
+
+    plan, result, root_cause_record = asyncio.run(root_causes_then_learn())
     summary = {
         "id": plan.identity,
         "due": list(due),

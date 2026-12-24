@@ -42,6 +42,17 @@ def _example_experiments(wheel, training, development):
     return reports
 
 
+ROOT_CAUSE_BRIEFING_CHARS = 150_000
+
+
+def briefing_budget(wheel):
+    """The topics of why decisions and votes differ stand in for most raw examples, so the briefing stays small."""
+    provider_budget = getattr(wheel.optimizer, "briefing_chars", None)
+    if not getattr(wheel, "root_cause_topics", None):
+        return provider_budget
+    return ROOT_CAUSE_BRIEFING_CHARS if provider_budget is None else min(provider_budget, ROOT_CAUSE_BRIEFING_CHARS)
+
+
 def stage_briefing(wheel, stage, training, development, protected, extra=None):
     control = {"rubric": "rubric", "examples": "example_ids", "questions": "tasks"}.get(stage)
     if control is None:
@@ -63,7 +74,7 @@ def stage_briefing(wheel, stage, training, development, protected, extra=None):
         },
         protected=tuple(row.item for row in development) + tuple(protected),
         human_explanations=wheel.optimizer_context["human_explanations"],
-        max_chars=getattr(wheel.optimizer, "briefing_chars", None),
+        max_chars=briefing_budget(wheel),
     )
 
 

@@ -687,3 +687,85 @@ def test_a_manual_run_names_its_outputs_and_call_ceiling_in_the_environment():
     assert outputs_restriction_from({"CYCLOTRON_RETRAIN_OUTPUTS": " a, b ,"}) == frozenset({"a", "b"})
     assert maximum_requests_from({}) is None
     assert maximum_requests_from({"CYCLOTRON_RETRAIN_MAXIMUM_REQUESTS": "4000"}) == 4000
+
+
+def test_every_root_cause_outcome_is_printed_to_the_task_log_so_a_failed_run_still_shows_it(capsys):
+    from .retraining_root_cause import root_causes_for_due_outputs
+
+    asyncio.run(
+        root_causes_for_due_outputs(
+            object(), ("alpha",), {}, {}, {"alpha": SimpleNamespace(positive_label="yes", input_field="text")}
+        )
+    )
+    printed = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+    assert printed == [
+        {
+            "event": "root_cause_outcome",
+            "output": "alpha",
+            "status": "skipped",
+            "reason": "no voted item has a live decision on record",
+        }
+    ]
+
+
+class LoopBoundTransport:
+    """Like the provider's asynchronous client: connections belong to the event loop that opened them."""
+
+    def __init__(self):
+        self.opened_in = None
+
+    def guard(self):
+        running = asyncio.get_running_loop()
+        if self.opened_in is None:
+            self.opened_in = running
+        if self.opened_in is not running:
+            raise ConnectionError("Event loop is closed")
+
+
+class LoopBoundRootCauseTransport(LoopBoundTransport, ScriptedRootCauseTransport):
+    async def acomplete(self, messages):
+        self.guard()
+        return await ScriptedRootCauseTransport.acomplete(self, messages)
+
+
+class LoopBoundLuna(LoopBoundTransport, Luna):
+    async def acomplete(self, messages):
+        self.guard()
+        return self(messages)
+
+
+def test_the_root_cause_step_and_the_prompt_writer_share_one_event_loop(identity, monkeypatch, tmp_path):
+    pytest.importorskip("numpy")
+
+    from .retraining_root_cause import OpenAIRootCause, RootCauseSettings
+
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+    root_cause_transport = LoopBoundRootCauseTransport()
+    optimizer_transport = LoopBoundLuna()
+    shared_client = LoopBoundTransport()
+    root_cause_transport.guard = optimizer_transport.guard = lambda: shared_client.guard()
+    summary = retrain(
+        worker,
+        target,
+        model=SameProvider(),
+        optimizer=OptimizerAgent(optimizer_transport),
+        principal=ROLE,
+        directory=tmp_path,
+        root_cause=OpenAIRootCause(
+            root_cause_transport, scripted_embedding, RootCauseSettings(maximum_per_quadrant=5, maximum_calls=60)
+        ),
+    )
+    assert summary["rootCauses"]["alpha"]["status"] == "ran"
+    assert summary["report"]["alpha"]["acceptance"]["accepted"]
+
+
+def test_topics_of_why_decisions_differ_shrink_the_raw_evidence_in_the_briefing():
+    from .staged_optimization import ROOT_CAUSE_BRIEFING_CHARS, briefing_budget
+
+    provider = SimpleNamespace(briefing_chars=1_400_000)
+    assert briefing_budget(SimpleNamespace(optimizer=provider, root_cause_topics={})) == 1_400_000
+    assert briefing_budget(SimpleNamespace(optimizer=provider, root_cause_topics={"a": 1})) == ROOT_CAUSE_BRIEFING_CHARS
+    assert briefing_budget(SimpleNamespace(optimizer=SimpleNamespace(), root_cause_topics={"a": 1})) == ROOT_CAUSE_BRIEFING_CHARS
+    assert briefing_budget(SimpleNamespace(optimizer=SimpleNamespace(), root_cause_topics={})) is None
