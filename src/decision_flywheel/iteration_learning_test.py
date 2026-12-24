@@ -325,3 +325,23 @@ def test_an_element_that_adds_nothing_to_the_main_decision_is_dropped_with_its_r
     selection = select_elements_from_answers(main, votes_as_positive, {"noise": noise})
     assert selection.kept_names == () and selection.dropped_names == ("noise",)
     assert "not above zero" in selection.verdicts["noise"]["reason"]
+
+
+def test_an_element_proposed_from_the_policy_is_tried_with_the_optimizers_and_kept_when_it_helps(tmp_path):
+    from .policy_elements import PolicyElement
+
+    from_the_policy = PolicyElement(
+        "is-launch", "Is this story a launch post for a product, model or feature?", "quoted", "exclude"
+    )
+    result = asyncio.run(
+        learn_iteration(
+            plan(votes={"one": votes_with_a_hidden_launch_rule(160), "two": ()}, policy_elements={"one": (from_the_policy,)}),
+            ModelThatSeesTheLaunchCue(),
+            OptimizerAgent(Luna()),
+            tmp_path,
+        )
+    )
+    report = result["report"]["one"]
+    assert report["policyElements"] == [{"name": "is-launch", "leans": "exclude", "kept": True}]
+    assert "is-launch" in [element["name"] for element in report["elements"]]
+    assert report["acceptance"]["accepted"]
