@@ -16,7 +16,7 @@ from .candidate_fitting import fit_candidate
 from .element_selection import select_elements
 from .embedded_cyclotron import Cyclotron
 from .flywheel import FittedClassifier, _normalized_text, _restore, development_assignment
-from .iteration_acceptance import accept_iteration
+from .iteration_acceptance import accept_iteration, agreement_by_content
 from .iteration_transfer import iteration_record
 from .models import Item
 from .priming_context import decode_priming
@@ -152,6 +152,7 @@ async def _learn_site(
         "rubric": proposal["rubric"],
         "elements": proposal["tasks"],
         "elementVerdicts": element_selection.verdicts,
+        "agreementByContent": agreement_by_content(evaluation, before, after, task.input_field),
         "rationale": {
             "rubric": (rubric.get("proposal") or {}).get("rationale"),
             "elements": (elements.get("proposal") or {}).get("rationale"),
