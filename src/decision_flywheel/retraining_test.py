@@ -888,6 +888,28 @@ def test_votes_on_near_empty_items_are_left_out_only_when_a_minimum_is_set():
     assert minimum_text_characters_from({"CYCLOTRON_RETRAIN_MINIMUM_TEXT_CHARACTERS": "300"}) == 300
 
 
+def test_a_retrain_whose_estimated_cost_is_over_the_cap_stops_before_any_decision_call(identity, monkeypatch, tmp_path, capsys):
+    from .retraining_limits import EstimatedCostOverTheCap
+
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+    calls_before = len(model.calls)
+    provider = SameProvider()
+    with pytest.raises(EstimatedCostOverTheCap):
+        retrain(
+            worker,
+            target,
+            model=provider,
+            optimizer=OptimizerAgent(Luna()),
+            principal=ROLE,
+            directory=tmp_path,
+            maximum_dollars=0.0001,
+        )
+    assert provider.calls == 0 and len(model.calls) == calls_before
+    assert '"event": "retraining_estimate"' in capsys.readouterr().out
+
+
 def test_a_retrain_that_keeps_its_progress_lets_the_next_one_skip_every_call_the_first_paid_for(identity, monkeypatch, tmp_path):
     from .retraining_progress import ProgressKeeper
     from .retraining_progress_test import MemoryStorage

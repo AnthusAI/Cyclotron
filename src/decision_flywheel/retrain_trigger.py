@@ -51,6 +51,7 @@ def retrain_due(
     seen: Mapping[str, str],
     requirement: float = STARTING_REQUIREMENT,
     claimed_accuracy: float | None = None,
+    minimum_disagreements: int = 1,
 ) -> dict:
     """The decision for one output, with the evidence behind it so the state can be shown and audited."""
     if len({vote.output for vote in votes}) > 1:
@@ -64,6 +65,8 @@ def retrain_due(
     enough = evidence >= requirement
     if not disagreements:
         reason = "no new vote disagrees with a live decision"
+    elif len(disagreements) < minimum_disagreements:
+        reason = "waiting for more new votes against a live decision"
     elif below_claim:
         reason = "accuracy on new votes is confidently below what this version claimed"
     elif enough:
@@ -71,7 +74,7 @@ def retrain_due(
     else:
         reason = "waiting for more evidence of mistakes"
     return {
-        "due": bool(disagreements) and (below_claim or enough),
+        "due": len(disagreements) >= max(1, minimum_disagreements) and (below_claim or enough),
         "reason": reason,
         "newVotes": len(fresh),
         "scored": len(scored),

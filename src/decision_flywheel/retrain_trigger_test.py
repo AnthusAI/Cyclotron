@@ -75,3 +75,12 @@ def test_a_retrain_that_gained_little_raises_the_requirement_and_one_that_gained
 def test_one_sites_votes_never_mix_with_anothers():
     with pytest.raises(ValueError, match="per site"):
         retrain_due([vote(1), vote(2, output="other")], {}, seen={})
+
+
+def test_a_minimum_of_new_disagreements_holds_back_a_retrain_that_enough_evidence_would_start():
+    votes, decisions = wrong(3)
+    assert retrain_due(votes, decisions, seen={})["due"]
+    held = retrain_due(votes, decisions, seen={}, minimum_disagreements=10)
+    assert not held["due"] and held["reason"] == "waiting for more new votes against a live decision"
+    votes, decisions = wrong(10)
+    assert retrain_due(votes, decisions, seen={}, minimum_disagreements=10)["due"]
