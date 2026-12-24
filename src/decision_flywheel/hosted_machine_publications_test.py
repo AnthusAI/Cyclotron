@@ -17,6 +17,7 @@ from .hosted_publications_test import ITEM, PUBS, setup
 from .machine_access import MachineActor, MachineDenied
 from .provider_credentials import ProviderKeyUnavailable
 from .record_lake import RecordUncertain
+from .retraining import policies_of
 from .s3_batch_storage import S3BatchStorage
 from .s3_console_storage import S3ConsoleStorage
 from .s3_journal_test import S3Error
@@ -1336,4 +1337,5 @@ def test_set_policy_puts_the_text_in_the_current_config_once_changes_nothing_els
     run_row = next(row for row in store.run(run_id)["config"]["classifiers"] if row["id"] == "alpha")
     assert run_row["config"] == {**run_row["config"], "policy": "Include launches and papers."}
     assert {k: v for k, v in run_row["config"].items() if k != "policy"} == run_row_before["config"]
+    assert policies_of(store.run(run_id)["config"]) == {"alpha": "Include launches and papers."}
     assert len(store.all_events(run_id)) == before_events and not sent and not model.calls
