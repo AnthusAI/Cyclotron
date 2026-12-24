@@ -394,6 +394,23 @@ async def policy_elements_for_due_outputs(root_cause, due, policies, live):
     return elements, record
 
 
+def without_near_empty_items(votes, definition, minimum_text_characters):
+    """The votes whose item holds at least the given amount of text, and how many each output lost.
+
+    An item filed as a title and little else is judged on that title by the live version, while its editor judged the
+    whole story: its vote then teaches the wrong thing. A minimum of zero leaves every vote in.
+    """
+    if not minimum_text_characters:
+        return votes, {}
+    input_fields = {spec.id: spec.task.input_field for spec in definition.classifiers}
+    kept, skipped = {}, {}
+    for output, rows in votes.items():
+        field = input_fields.get(output, "text")
+        kept[output] = tuple(row for row in rows if len(str(row.values.get(field, "")).strip()) >= minimum_text_characters)
+        skipped[output] = len(rows) - len(kept[output])
+    return kept, skipped
+
+
 def live_store(runtime, account_id, config):
     """What the live store decides with, read without taking ownership: examples, current iteration, each output's version."""
     name = "publication-" + sha256(config["cyclotron_id"].encode()).hexdigest()
@@ -478,6 +495,7 @@ def retrain(
     only_outputs=None,
     maximum_requests=None,
     maximum_votes_per_output=None,
+    minimum_text_characters=0,
 ):
     """One task's whole job. Writes the result to the state, including when nothing was accepted."""
     store = runtime.console(target.account_id)
@@ -488,8 +506,12 @@ def retrain(
     due = tuple(
         sorted(output for output, row in decisions.items() if row["due"] and (only_outputs is None or output in only_outputs))
     )
-    votes = full_votes(store, config["item_list_id"], current)
     definition, rubrics = definition_of(config)
+    votes, near_empty_votes_skipped = without_near_empty_items(
+        full_votes(store, config["item_list_id"], current), definition, minimum_text_characters
+    )
+    if near_empty_votes_skipped:
+        due = tuple(output for output in due if votes.get(output))
     priming, parent, live = live_store(runtime, target.account_id, config)
 
     async def root_causes_then_learn():
@@ -536,6 +558,7 @@ def retrain(
         "calls": {"decision": getattr(model, "requests", None), "optimizer": getattr(transport, "calls", None)},
         "rootCauses": root_cause_record,
         "policyElements": policy_record,
+        "nearEmptyVotesSkipped": near_empty_votes_skipped,
     }
     print(
         json.dumps(
@@ -695,6 +718,12 @@ def maximum_votes_from(environment):
     return value
 
 
+def minimum_text_characters_from(environment):
+    """The least text a voted item must hold to be learned from (``CYCLOTRON_RETRAIN_MINIMUM_TEXT_CHARACTERS``), 0 for none."""
+    text = environment.get("CYCLOTRON_RETRAIN_MINIMUM_TEXT_CHARACTERS", "").strip()
+    return int(text) if text else 0
+
+
 def main():
     """The Fargate task's entry point."""
     from .cloud_entry import runtime
@@ -731,6 +760,7 @@ def main():
                 only_outputs=outputs_restriction_from(os.environ),
                 maximum_requests=maximum_requests_from(os.environ),
                 maximum_votes_per_output=maximum_votes_from(os.environ),
+                minimum_text_characters=minimum_text_characters_from(os.environ),
             )
 
     run_within(RUN_SECONDS, work, lambda failure: record_failure(host, target, failure))
