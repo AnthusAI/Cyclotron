@@ -10,10 +10,9 @@ from uuid import uuid4
 import pytest
 
 from . import account_sessions_test
-from .embedded_cyclotron_test import Model
 from .hosted_machine_publications_test import ROLE, body, client, decide, fixture
 from .hosted_publications import PublicationCommandRuntime
-from .iteration_learning_test import Luna
+from .iteration_learning_test import Luna, Model
 from .optimizer_agent import OptimizerAgent
 from .provider_credentials_test import KEY
 from .retraining import (
