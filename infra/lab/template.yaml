@@ -949,6 +949,7 @@ Resources:
             - Fn::Sub: arn:${AWS::Partition}:s3:::${BooksBucket}/*/console/coordination/console/*
             - Fn::Sub: arn:${AWS::Partition}:s3:::${BooksBucket}/*/console/coordination/optimizer/*
             - Fn::Sub: arn:${AWS::Partition}:s3:::${BooksBucket}/*/console/records/*
+            - Fn::Sub: arn:${AWS::Partition}:s3:::${BooksBucket}/retraining-progress/*
           - Effect: Allow
             Action: s3:GetObject
             Resource:

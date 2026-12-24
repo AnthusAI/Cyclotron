@@ -908,3 +908,36 @@ def test_a_retrain_whose_estimated_cost_is_over_the_cap_stops_before_any_decisio
         )
     assert provider.calls == 0 and len(model.calls) == calls_before
     assert '"event": "retraining_estimate"' in capsys.readouterr().out
+
+
+def test_a_retrain_that_keeps_its_progress_lets_the_next_one_skip_every_call_the_first_paid_for(identity, monkeypatch, tmp_path):
+    from .retraining_progress import ProgressKeeper
+    from .retraining_progress_test import MemoryStorage
+
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+    storage = MemoryStorage()
+    first_model = SameProvider()
+    retrain(
+        worker,
+        target,
+        model=first_model,
+        optimizer=OptimizerAgent(Luna()),
+        principal=ROLE,
+        directory=tmp_path / "first",
+        progress_keeper=ProgressKeeper(storage, tmp_path / "first", every_seconds=3600),
+    )
+    assert storage.archive is not None
+    second_model = SameProvider()
+    RetrainingState(worker, account, target.run_id).change(lambda value: value.update(pending=None))
+    retrain(
+        worker,
+        target,
+        model=second_model,
+        optimizer=OptimizerAgent(Luna()),
+        principal=ROLE,
+        directory=tmp_path / "second",
+        progress_keeper=ProgressKeeper(storage, tmp_path / "second", every_seconds=3600),
+    )
+    assert first_model.calls > 0 and second_model.calls == 0
