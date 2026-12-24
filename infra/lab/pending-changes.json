@@ -16,6 +16,54 @@
       "op": "add",
       "path": "/Resources/RetrainingCheckSchedule/Properties/State",
       "value": "DISABLED"
+    },
+    {
+      "op": "add",
+      "path": "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+      "value": {
+        "Name": "CYCLOTRON_DECISION_CONCURRENCY",
+        "Value": "24"
+      }
+    },
+    {
+      "op": "add",
+      "path": "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+      "value": {
+        "Name": "CYCLOTRON_RETRAIN_MAXIMUM_DOLLARS",
+        "Value": "10"
+      }
+    },
+    {
+      "op": "add",
+      "path": "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+      "value": {
+        "Name": "CYCLOTRON_RETRAIN_MAXIMUM_VOTES_PER_OUTPUT",
+        "Value": "1000"
+      }
+    },
+    {
+      "op": "add",
+      "path": "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+      "value": {
+        "Name": "CYCLOTRON_RETRAIN_MINIMUM_HOURS_BETWEEN",
+        "Value": "24"
+      }
+    },
+    {
+      "op": "add",
+      "path": "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+      "value": {
+        "Name": "CYCLOTRON_RETRAIN_MINIMUM_NEW_DISAGREEMENTS",
+        "Value": "10"
+      }
+    },
+    {
+      "op": "add",
+      "path": "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+      "value": {
+        "Name": "CYCLOTRON_RETRAIN_RUN_SECONDS",
+        "Value": "5400"
+      }
     }
   ]
 }

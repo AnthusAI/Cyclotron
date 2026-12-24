@@ -15,6 +15,12 @@ REVIEWED_PENDING_PATHS: list[str] = [
     "/Resources/RetrainingTaskRole/Properties/Policies/0/PolicyDocument/Statement/0/Resource/-",
     "/Resources/RetrainingCheckSchedule/Properties/State",
     "/Resources/RetrainingCheckSchedule/Properties/State",
+    "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+    "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+    "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+    "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+    "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+    "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
 ]
 VERIFIER_ARN = {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cyclotron-lab-verifier"}
 
@@ -275,3 +281,14 @@ def test_the_retraining_task_defaults_to_the_stored_key_so_nothing_changes_until
     assert template["Parameters"]["OpenAIServiceAccountId"]["Default"] == ""
     container = template["Resources"]["RetrainingTaskDefinition"]["Properties"]["ContainerDefinitions"][0]
     assert {row["Name"]: row["Value"] for row in container["Environment"]}["OPENAI_AUTH_MODE"] == {"Ref": "OpenAIAuthMode"}
+
+
+def test_the_retraining_task_always_carries_its_limits():
+    container = check.load_template()["Resources"]["RetrainingTaskDefinition"]["Properties"]["ContainerDefinitions"][0]
+    settings = {entry["Name"]: entry["Value"] for entry in container["Environment"]}
+    assert settings["CYCLOTRON_RETRAIN_MAXIMUM_DOLLARS"] == "10"
+    assert settings["CYCLOTRON_RETRAIN_MINIMUM_NEW_DISAGREEMENTS"] == "10"
+    assert settings["CYCLOTRON_RETRAIN_MINIMUM_HOURS_BETWEEN"] == "24"
+    assert settings["CYCLOTRON_RETRAIN_RUN_SECONDS"] == "5400"
+    assert settings["CYCLOTRON_RETRAIN_MAXIMUM_VOTES_PER_OUTPUT"] == "1000"
+    assert settings["CYCLOTRON_DECISION_CONCURRENCY"] == "24"
