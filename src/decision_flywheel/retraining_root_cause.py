@@ -21,7 +21,11 @@ EXPLANATION_SYSTEM = (
     'Reply with one JSON object: {"explanation": "..."}.'
 )
 LABEL_SYSTEM = 'Reply with one JSON object {"label": "..."}: a 3 to 6 word label for the common theme of these explanations.'
-CAUSE_SYSTEM = 'Reply with one JSON object {"cause": "..."}: in two sentences, the root cause shared by these classifier errors.'
+CAUSE_SYSTEM = (
+    'Reply with one JSON object {"cause": "..."}: in two sentences, the root cause shared by these classifier errors. '
+    "Say which of the site's rules was missed or misapplied, or that no rule covers it, and name the fact about the story "
+    "that a new yes/no question could detect."
+)
 
 
 @dataclass(frozen=True)
@@ -64,6 +68,7 @@ class OpenAIRootCause:
         self.transport, self.settings = transport, settings
         self._embed, self.embedding_budget = embed, CallBudget(settings.maximum_embedding_calls)
         self.chat_tokens = {"input": 0, "output": 0}
+        self.rules = ""
 
     embedding_tokens = 0
 
@@ -79,8 +84,9 @@ class OpenAIRootCause:
         return reply
 
     async def explainer(self, record, quadrant):
+        rules = f"The site's rules:\n{self.rules}\n\n" if self.rules else ""
         prompt = (
-            f"Quadrant: {quadrant}\nClassifier said relevant: {record.predicted_probability >= self.settings.cutoff}\n"
+            f"{rules}Quadrant: {quadrant}\nClassifier said relevant: {record.predicted_probability >= self.settings.cutoff}\n"
             f"Editor said relevant: {record.human_label}\nEditor's reason: {record.human_explanation}\n\nStory:\n{record.text}"
         )
         messages = [{"role": "system", "content": EXPLANATION_SYSTEM}, {"role": "user", "content": prompt}]
@@ -93,11 +99,17 @@ class OpenAIRootCause:
     async def explain_cause(self, topic_label, exemplars):
         messages = [
             {"role": "system", "content": CAUSE_SYSTEM},
-            {"role": "user", "content": f"Topic: {topic_label}\n" + "\n".join(exemplars)},
+            {
+                "role": "user",
+                "content": (f"The site's rules:\n{self.rules}\n\n" if self.rules else "")
+                + f"Topic: {topic_label}\n"
+                + "\n".join(exemplars),
+            },
         ]
         return _content(self._noted(await self.transport.acomplete(messages)), "cause")
 
-    async def analyze(self, output, records):
+    async def analyze(self, output, records, rules=""):
+        self.rules = rules
         budget = CallBudget(self.settings.maximum_calls)
         model = k_means_topic_model(self.embed, self.label, self.explain_cause, budget)
         with tempfile.TemporaryDirectory() as directory:
@@ -135,7 +147,7 @@ def optimizer_view(report):
     }
 
 
-async def root_causes_for_due_outputs(root_cause, due, votes, state_votes, specs, seed, maximum_votes=None):
+async def root_causes_for_due_outputs(root_cause, due, votes, state_votes, specs, seed, maximum_votes=None, rules=None):
     """Each due output's topics for the prompt writer, and a record of what happened for every due output.
 
     The record says plainly when the step was skipped or failed and why, so it can never be skipped silently. Only the
@@ -150,7 +162,7 @@ async def root_causes_for_due_outputs(root_cause, due, votes, state_votes, specs
             record[output] = {"status": "skipped", "reason": "no voted item has a live decision on record"}
             continue
         try:
-            report = await root_cause.analyze(output, records)
+            report = await root_cause.analyze(output, records, (rules or {}).get(output, ""))
         except Exception as error:  # noqa: BLE001 - the retrain goes on without this step
             print(json.dumps({"event": "root_cause_failed", "output": output, "type": type(error).__name__}), flush=True)
             record[output] = {"status": "failed", "reason": type(error).__name__}
@@ -164,6 +176,7 @@ async def root_causes_for_due_outputs(root_cause, due, votes, state_votes, specs
             "embeddingCalls": report["embeddingCalls"],
             "tokens": {**report["chatTokens"], "embedding": root_cause.embedding_tokens},
             "estimatedCostDollars": report["estimatedCostDollars"],
+            "topics": [{key: topic[key] for key in ("quadrant", "label", "cause", "count")} for topic in report["topics"]],
         }
     for output, outcome in record.items():
         print(json.dumps({"event": "root_cause_outcome", "output": output, **outcome}), flush=True)
