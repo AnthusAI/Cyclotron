@@ -439,8 +439,11 @@ def test_a_single_publication_decision_is_read_like_a_shared_one():
 
 class RecordingLuna(Luna):
     briefings_with_root_causes = 0
+    briefings_asking_for_a_question_per_cause = 0
 
     def __call__(self, messages):
+        if "one new yes/no question that detects that fact" in json.dumps(messages):
+            type(self).briefings_asking_for_a_question_per_cause += 1
         if "root_cause_topics" in json.dumps(messages):
             type(self).briefings_with_root_causes += 1
         return super().__call__(messages)
@@ -449,9 +452,11 @@ class RecordingLuna(Luna):
 class ScriptedRootCauseTransport:
     def __init__(self):
         self.calls = 0
+        self.prompts = []
 
     async def acomplete(self, messages):
         self.calls += 1
+        self.prompts.append(json.dumps(messages))
         system = messages[0]["content"]
         if "agree or differ" in system:
             return SimpleNamespace(content=json.dumps({"explanation": "the decision missed a hard to see feature"}))
@@ -479,7 +484,7 @@ def test_a_retrain_hands_the_prompt_writer_topics_of_why_decisions_and_votes_dif
         scripted_embedding,
         RootCauseSettings(maximum_per_quadrant=5, maximum_calls=60),
     )
-    RecordingLuna.briefings_with_root_causes = 0
+    RecordingLuna.briefings_with_root_causes = RecordingLuna.briefings_asking_for_a_question_per_cause = 0
     summary = retrain(
         worker,
         target,
@@ -494,6 +499,11 @@ def test_a_retrain_hands_the_prompt_writer_topics_of_why_decisions_and_votes_dif
     assert 0 < ran["embeddingCalls"] <= 20 and ran["estimatedCostDollars"] >= 0
     assert 0 < transport.calls <= 60
     assert RecordingLuna.briefings_with_root_causes > 0
+    assert RecordingLuna.briefings_asking_for_a_question_per_cause > 0
+    assert ran["topics"] and all(set(topic) == {"quadrant", "label", "cause", "count"} for topic in ran["topics"])
+    assert all(
+        "The site's rules" in prompt and "Question: " in prompt for prompt in transport.prompts if "agree or differ" in prompt
+    )
 
 
 def test_a_failing_root_cause_step_does_not_fail_the_retrain(identity, monkeypatch, tmp_path):
@@ -502,7 +512,7 @@ def test_a_failing_root_cause_step_does_not_fail_the_retrain(identity, monkeypat
     monkeypatch.undo()
 
     class Broken:
-        async def analyze(self, output, records):
+        async def analyze(self, output, records, rules=""):
             raise RuntimeError("provider down")
 
     summary = retrain(
@@ -790,7 +800,7 @@ def test_votes_the_new_version_is_judged_on_never_reach_the_root_cause_step():
     seen = []
 
     class Recorder:
-        async def analyze(self, output, records):
+        async def analyze(self, output, records, rules=""):
             seen.extend(record.item_id for record in records)
             raise RuntimeError("stop here")
 
