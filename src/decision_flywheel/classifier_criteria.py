@@ -73,13 +73,14 @@ class Criteria:
             "question_sha256": hashlib.sha256(self.question.encode()).hexdigest(),
         }
 
-    def classifier_config(self) -> dict:
-        """Exactly what ``save_classifier`` receives for this criteria."""
+    def classifier_config(self, written_policy: str | None = None) -> dict:
+        """Exactly what ``save_classifier`` receives for this criteria, keeping the written policy a site handed in."""
         return {
             "classes": [dict(row) for row in self.labels],
             "question": self.question,
             "rubric": self.rubric,
             "criteria": self.provenance(),
+            **({"policy": written_policy} if written_policy else {}),
         }
 
     @property
@@ -165,7 +166,8 @@ def plan_classifiers(store, criteria) -> list[Step]:
             steps.append(Step("save" if item.approved else "hold", item.classifier_id, None, "no live classifier yet"))
             continue
         config = live["config"]
-        expected = item.classifier_config()
+        written_policy = config.get("policy")
+        expected = item.classifier_config(written_policy)
         if item.is_new:
             if item.approved and live["name"] == item.name and config == expected:
                 steps.append(Step("current", item.classifier_id, live["revision"]))
@@ -253,7 +255,8 @@ def apply_plan(store, criteria, steps, definition_step) -> dict:
         item = by_id[step.classifier_id]
         if not item.approved:
             raise ValueError(f"{item.classifier_id} is not approved")
-        row = store.save_classifier(item.classifier_id, item.name, item.classifier_config())
+        written_policy = store.classifier(item.classifier_id)["config"].get("policy") if step.live_revision else None
+        row = store.save_classifier(item.classifier_id, item.name, item.classifier_config(written_policy))
         expected = dict(definition_step.classifiers)[item.classifier_id]
         if row["revision"] != expected:
             raise ValueError(f"{item.classifier_id} saved as revision {row['revision']}, planned {expected}")

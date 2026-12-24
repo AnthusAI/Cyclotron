@@ -195,3 +195,20 @@ def test_machines_on_machines_replaces_the_papyrus_classifier_and_leaves_it_in_t
     steps = plan_classifiers(s, criteria)
     apply_plan(s, criteria, steps, plan_definition(s, criteria, steps, definition))
     assert s.classifier(RETIRED)["revision"] == 2 and s.classifier(RETIRED)["config"] == RETIRED_CONFIG
+
+
+def test_a_written_policy_a_site_handed_in_is_kept_when_the_criteria_are_applied_and_is_not_drift():
+    criteria, definition = committed()
+    s = catalog_after_r4(criteria, definition)
+    item = next(c for c in criteria if c.classifier_id in ORIGINAL_CLASSIFIERS)
+    s.save_classifier(item.classifier_id, item.name, {**item.classifier_config(), "policy": "A written policy."})
+    steps = plan_classifiers(s, criteria)
+    assert next(step for step in steps if step.classifier_id == item.classifier_id).action == "current"
+
+    s2 = catalog_after_r4(criteria, definition)
+    s2.save_classifier(item.classifier_id, item.name, {**live_previous_config(item, "2026-10-25"), "policy": "A written policy."})
+    steps = plan_classifiers(s2, criteria)
+    assert next(step for step in steps if step.classifier_id == item.classifier_id).action == "save"
+    plan = plan_definition(s2, criteria, steps, definition)
+    apply_plan(s2, criteria, steps, plan)
+    assert s2.classifier(item.classifier_id)["config"] == item.classifier_config("A written policy.")

@@ -1290,3 +1290,50 @@ def test_an_item_may_carry_only_the_context_of_the_bindings_it_is_decided_for():
     check_context_fields({"text": "x"}, target, {"a"})
     with pytest.raises(ValueError, match="not in this request"):
         check_context_fields({"text": "x", "context_b": "c"}, target, {"a"})
+
+
+def test_set_policy_puts_the_text_in_the_current_config_once_changes_nothing_else_and_starts_no_work(identity, monkeypatch):
+    (bff, worker, model, store, config, account, *_, sent, targets, app), wrapped = fixture(identity, monkeypatch)
+    run_id = targets[0].run_id
+    url = "/machine/publications/alpha/operations"
+    before_events = len(store.all_events(run_id))
+    before = store.classifier("alpha")
+    run_row_before = next(row for row in store.run(run_id)["config"]["classifiers"] if row["id"] == "alpha")
+
+    async def go():
+        async with client(wrapped, config, account) as http:
+            first = await http.post(
+                url, json=body("setPolicy", {"output": "alpha", "policy": "Include launches."}, "policy-req-1")
+            )
+            assert first.status_code == 200, first.text
+            repeat = await http.post(
+                url, json=body("setPolicy", {"output": "alpha", "policy": "Include launches."}, "policy-req-2")
+            )
+            changed = await http.post(
+                url, json=body("setPolicy", {"output": "alpha", "policy": "Include launches and papers."}, "policy-req-3")
+            )
+            wrong_output = await http.post(url, json=body("setPolicy", {"output": "beta", "policy": "Text."}, "policy-req-4"))
+            extra_field = await http.post(
+                url, json=body("setPolicy", {"output": "alpha", "policy": "T.", "question": "Q?"}, "policy-req-5")
+            )
+            empty = await http.post(url, json=body("setPolicy", {"output": "alpha", "policy": " "}, "policy-req-6"))
+            return (
+                first.json(),
+                repeat.json(),
+                changed.json(),
+                wrong_output.status_code,
+                extra_field.status_code,
+                empty.status_code,
+            )
+
+    first, repeat, changed, wrong_output, extra_field, empty = asyncio.run(go())
+    assert first["status"] == "saved" and first["revision"] == before["revision"] + 1 and first["output"] == "alpha"
+    assert repeat["status"] == "unchanged" and repeat["revision"] == first["revision"]
+    assert changed["status"] == "saved" and changed["revision"] == first["revision"] + 1
+    assert (wrong_output, extra_field, empty) == (403, 400, 400)
+    after = store.classifier("alpha")
+    assert after["config"] == {**before["config"], "policy": "Include launches and papers."}
+    run_row = next(row for row in store.run(run_id)["config"]["classifiers"] if row["id"] == "alpha")
+    assert run_row["config"] == {**run_row["config"], "policy": "Include launches and papers."}
+    assert {k: v for k, v in run_row["config"].items() if k != "policy"} == run_row_before["config"]
+    assert len(store.all_events(run_id)) == before_events and not sent and not model.calls
