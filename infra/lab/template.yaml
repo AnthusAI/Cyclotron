@@ -1079,7 +1079,7 @@ Resources:
     Properties:
       Description: Every 15 minutes, look at each standing run's new votes and start retraining when they are worth it
       ScheduleExpression: rate(15 minutes)
-      State: ENABLED
+      State: DISABLED
       Targets:
       - Id: retraining-check
         Arn:

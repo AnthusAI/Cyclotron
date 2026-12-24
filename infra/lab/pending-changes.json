@@ -7,6 +7,15 @@
       "value": {
         "Fn::Sub": "arn:${AWS::Partition}:s3:::${BooksBucket}/retraining-progress/*"
       }
+    },
+    {
+      "op": "remove",
+      "path": "/Resources/RetrainingCheckSchedule/Properties/State"
+    },
+    {
+      "op": "add",
+      "path": "/Resources/RetrainingCheckSchedule/Properties/State",
+      "value": "DISABLED"
     }
   ]
 }
