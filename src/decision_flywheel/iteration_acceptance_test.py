@@ -86,3 +86,28 @@ def test_the_decision_records_the_rule_it_applied():
     decision = accept_iteration(rows, said(rows, right=2), said(rows, right=2), total_votes=2)
     assert decision["rule"] == {"test": "paired-sign-two-sided", "significance": 0.05, "strictAfterVotes": STRICT_AFTER_VOTES}
     assert decision["totalVotes"] == 2
+
+
+def test_agreement_is_reported_apart_for_items_with_little_text_so_a_gain_on_one_group_cannot_hide_a_loss_on_the_other():
+    from .iteration_acceptance import agreement_by_content
+
+    short = [Vote("one", f"short-{n}", {"text": "a title"}, "include") for n in range(30)]
+    long = [Vote("one", f"long-{n}", {"text": "a full story " * 40}, "exclude") for n in range(30)]
+    incoming = {**{v.item_id: "exclude" for v in short}, **{v.item_id: "exclude" for v in long}}
+    candidate = {**{v.item_id: "include" for v in short}, **{v.item_id: "include" for v in long}}
+    report = agreement_by_content(short + long, incoming, candidate)
+    assert report["nearEmpty"]["votes"] == 30 and report["nearEmpty"]["candidateRight"] == 30
+    assert report["nearEmpty"]["significantlyWorse"] is False
+    assert report["fuller"]["incomingRight"] == 30 and report["fuller"]["significantlyWorse"] is True
+    assert report["fuller"]["incomingAgreed"] == 30
+
+
+def test_an_accepted_iteration_is_refused_when_it_is_significantly_worse_on_a_group_with_enough_votes():
+    from .iteration_acceptance import refuse_when_a_group_lost
+
+    accepted = {"accepted": True}
+    lost = {"nearEmpty": {"compared": 40, "significantlyWorse": True}, "fuller": {"compared": 40, "significantlyWorse": False}}
+    assert refuse_when_a_group_lost(accepted, lost) == {"accepted": False, "groupsLost": ["nearEmpty"]}
+    few = {"nearEmpty": {"compared": 29, "significantlyWorse": True}, "fuller": {"compared": 40, "significantlyWorse": False}}
+    assert refuse_when_a_group_lost(accepted, few) == accepted
+    assert refuse_when_a_group_lost({"accepted": False}, lost) == {"accepted": False}

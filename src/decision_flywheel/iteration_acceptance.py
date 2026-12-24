@@ -50,3 +50,43 @@ def accept_iteration(
         "p": p,
         "rule": {"test": "paired-sign-two-sided", "significance": SIGNIFICANCE, "strictAfterVotes": STRICT_AFTER_VOTES},
     }
+
+
+NEAR_EMPTY_TEXT_CHARACTERS = 300
+MINIMUM_COMPARED_VOTES_FOR_A_GROUP_RULE = 30
+
+
+def agreement_by_content(
+    votes: Sequence[Vote], incoming: Mapping[str, str], candidate: Mapping[str, str], input_field: str = "text"
+) -> dict:
+    """The same paired comparison for votes on items with little text and for the rest, so a gain on one group
+    cannot hide a loss on the other. Only reported: acceptance is decided on all votes together."""
+    groups = {"nearEmpty": [], "fuller": []}
+    for vote in votes:
+        groups[
+            "nearEmpty" if len(str(vote.values.get(input_field, "")).strip()) < NEAR_EMPTY_TEXT_CHARACTERS else "fuller"
+        ].append(vote)
+    report = {}
+    for name, group in groups.items():
+        rows = [vote for vote in group if vote.item_id in incoming and vote.item_id in candidate]
+        row = accept_iteration(group, incoming, candidate, total_votes=0)
+        report[name] = {
+            "votes": len(group),
+            "incomingAgreed": sum(incoming[vote.item_id] == vote.label for vote in rows),
+            **{key: row[key] for key in ("compared", "candidateAgreed", "candidateRight", "incomingRight", "p")},
+            "significantlyWorse": row["incomingRight"] > row["candidateRight"] and row["p"] < SIGNIFICANCE,
+        }
+    return report
+
+
+def refuse_when_a_group_lost(acceptance: dict, by_content: Mapping[str, dict]) -> dict:
+    """An accepted iteration is refused when it is significantly worse on items with little text, or on the rest,
+    provided that group has enough compared votes to say so."""
+    lost = sorted(
+        name
+        for name, group in by_content.items()
+        if group["compared"] >= MINIMUM_COMPARED_VOTES_FOR_A_GROUP_RULE and group["significantlyWorse"]
+    )
+    if not acceptance["accepted"] or not lost:
+        return acceptance
+    return {**acceptance, "accepted": False, "groupsLost": lost}
