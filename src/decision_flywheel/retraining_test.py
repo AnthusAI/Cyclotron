@@ -799,3 +799,37 @@ def test_votes_the_new_version_is_judged_on_never_reach_the_root_cause_step():
     asyncio.run(root_causes_for_due_outputs(Recorder(), ("alpha",), {"alpha": votes}, {"alpha": state}, {"alpha": spec}, "seed"))
     held_out = {vote.item_id for vote in evaluation}
     assert seen and not held_out & set(seen)
+
+
+def test_voted_items_are_read_several_at_a_time_and_come_back_in_order():
+    import threading
+    import time
+
+    from .retraining import full_votes
+
+    active, peak, lock = 0, 0, threading.Lock()
+
+    class Store:
+        def item_revision(self, list_id, item_id, revision):
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+            time.sleep(0.01)
+            with lock:
+                active -= 1
+            return {"values": {"text": item_id}}
+
+    state = {"votes": {"a": {f"a{n}": {"revision": 1, "label": "include", "comment": ""} for n in range(40)}, "b": {}}}
+    votes = full_votes(Store(), "list", state)
+    assert [vote.item_id for vote in votes["a"]] == [f"a{n}" for n in range(40)] and votes["b"] == ()
+    assert votes["a"][3].values == {"text": "a3"} and peak > 1
+
+
+def test_the_vote_ceiling_comes_from_the_environment_and_must_leave_enough_to_learn_from():
+    from .retraining import maximum_votes_from
+
+    assert maximum_votes_from({}) is None
+    assert maximum_votes_from({"CYCLOTRON_RETRAIN_MAXIMUM_VOTES_PER_OUTPUT": "1000"}) == 1000
+    with pytest.raises(ValueError):
+        maximum_votes_from({"CYCLOTRON_RETRAIN_MAXIMUM_VOTES_PER_OUTPUT": "10"})

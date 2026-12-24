@@ -12,6 +12,7 @@ import os
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from hashlib import sha256
 from uuid import uuid4
@@ -374,21 +375,19 @@ def live_store(runtime, account_id, config):
     return json.loads(meta.get("priming_examples") or "{}"), meta.get(CURRENT_ITERATION), versions
 
 
-def full_votes(store, list_id, state):
-    votes = {}
-    for output, rows in state["votes"].items():
-        votes[output] = tuple(
-            Vote(
-                output,
-                item_id,
-                _values(store, list_id, item_id, row["revision"]),
-                row["label"],
-                row["comment"],
-                row.get("recordedBy"),
-            )
-            for item_id, row in rows.items()
-        )
-    return votes
+VOTE_LOAD_WORKERS = 16
+
+
+def full_votes(store, list_id, state, workers=VOTE_LOAD_WORKERS):
+    """Every voted item's content. One read per vote, so they are read several at a time: thousands of reads in turn took
+    ten minutes of a retraining task before any decision was made."""
+    wanted = [(output, item_id, row) for output, rows in state["votes"].items() for item_id, row in rows.items()]
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        contents = list(pool.map(lambda entry: _values(store, list_id, entry[1], entry[2]["revision"]), wanted))
+    votes = {output: [] for output in state["votes"]}
+    for (output, item_id, row), content in zip(wanted, contents):
+        votes[output].append(Vote(output, item_id, content, row["label"], row["comment"], row.get("recordedBy")))
+    return {output: tuple(rows) for output, rows in votes.items()}
 
 
 def _values(store, list_id, item_id, revision):
@@ -447,6 +446,7 @@ def retrain(
     root_cause_skipped_reason="not configured",
     only_outputs=None,
     maximum_requests=None,
+    maximum_votes_per_output=None,
 ):
     """One task's whole job. Writes the result to the state, including when nothing was accepted."""
     store = runtime.console(target.account_id)
@@ -469,7 +469,13 @@ def retrain(
             root_cause_record = {output: {"status": "skipped", "reason": root_cause_skipped_reason} for output in due}
         else:
             root_causes, root_cause_record = await root_causes_for_due_outputs(
-                root_cause, due, votes, current["votes"], {s.id: s for s in definition.classifiers}, definition.seed
+                root_cause,
+                due,
+                votes,
+                current["votes"],
+                {s.id: s for s in definition.classifiers},
+                definition.seed,
+                maximum_votes_per_output,
             )
         plan = IterationPlan(
             identity=str(uuid4()),
@@ -481,6 +487,7 @@ def retrain(
             parent=parent,
             live=live,
             root_causes=root_causes,
+            maximum_votes_per_output=maximum_votes_per_output,
         )
         result = await learn_iteration(plan, model, optimizer, directory, maximum_requests=maximum_requests)
         return plan, result, root_cause_record
@@ -642,6 +649,17 @@ def maximum_requests_from(environment):
     return int(text) if text else None
 
 
+def maximum_votes_from(environment):
+    """The most votes one output's iteration uses, or None for all of them (``CYCLOTRON_RETRAIN_MAXIMUM_VOTES_PER_OUTPUT``)."""
+    text = environment.get("CYCLOTRON_RETRAIN_MAXIMUM_VOTES_PER_OUTPUT", "").strip()
+    if not text:
+        return None
+    value = int(text)
+    if value < 40:
+        raise ValueError("CYCLOTRON_RETRAIN_MAXIMUM_VOTES_PER_OUTPUT must be at least 40")
+    return value
+
+
 def main():
     """The Fargate task's entry point."""
     from .cloud_entry import runtime
@@ -677,6 +695,7 @@ def main():
                 directory=directory,
                 only_outputs=outputs_restriction_from(os.environ),
                 maximum_requests=maximum_requests_from(os.environ),
+                maximum_votes_per_output=maximum_votes_from(os.environ),
             )
 
     run_within(RUN_SECONDS, work, lambda failure: record_failure(host, target, failure))
