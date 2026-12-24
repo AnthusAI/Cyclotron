@@ -62,6 +62,11 @@ def maximum_dollars_from(environment):
     return _number(environment, "CYCLOTRON_RETRAIN_MAXIMUM_DOLLARS", float, None)
 
 
+def report_only_from(environment):
+    """``CYCLOTRON_RETRAIN_REPORT_ONLY``: when true, a task learns, saves the full result and the candidate, and adopts nothing."""
+    return environment.get("CYCLOTRON_RETRAIN_REPORT_ONLY", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def hours_since_the_last_task(state, now):
     """Hours from the end of the newest finished task in the history to ``now`` (epoch seconds), or None before any."""
     stamps = [datetime.fromisoformat(row["at"]).timestamp() for row in state.get("history", []) if row.get("at")]
