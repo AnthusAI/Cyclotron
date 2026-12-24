@@ -941,3 +941,24 @@ def test_a_retrain_that_keeps_its_progress_lets_the_next_one_skip_every_call_the
         progress_keeper=ProgressKeeper(storage, tmp_path / "second", every_seconds=3600),
     )
     assert first_model.calls > 0 and second_model.calls == 0
+
+
+def test_a_retrain_reads_a_voted_items_newest_text_while_the_vote_stays_on_its_revision():
+    from .retraining import full_votes
+
+    class Store:
+        def item_revision(self, list_id, item_id, revision):
+            return {"values": {"text": "stub"}}
+
+        def latest_item_content(self, list_id, item_id):
+            return (
+                {"revision": 2, "values": {"text": "the full text"}}
+                if item_id == "grown"
+                else {"revision": 1, "values": {"text": "stub"}}
+            )
+
+    state = {"votes": {"a": {name: {"revision": 1, "label": "include", "comment": ""} for name in ("grown", "same")}}}
+    counts = {}
+    votes = full_votes(Store(), "list", state, newer_text_counts=counts)
+    assert {vote.item_id: vote.values["text"] for vote in votes["a"]} == {"grown": "the full text", "same": "stub"}
+    assert counts == {"a": 1}

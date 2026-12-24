@@ -2701,6 +2701,54 @@ class S3ConsoleStorage:
 
         return self._mutate(apply)
 
+    def latest_item_content(self, list_id, item_id):
+        """The newest stored revision of one item as ``{"revision": n, "values": {...}}``, or None."""
+        row = self._latest_revision(self._read(), list_id, item_id)
+        if row is None:
+            return None
+        document = self._payload(row["payload"])
+        return {"revision": row["revision"], "values": document.get("values", document)}
+
+    def set_standing_item_text(self, run_id, item_id, field, text):
+        """Give an item already in a standing run new text as a new immutable revision, deciding nothing.
+
+        Votes stay on the revision they were cast on. The item's decision row, predictions and the run's events are
+        untouched, and identical text writes nothing.
+        """
+        if not isinstance(text, str) or not text.strip() or not isinstance(field, str) or not field:
+            raise ValueError("an item's text must be non-empty text")
+        created = now()
+
+        def apply(value):
+            list_id = load_config(self._run(value, run_id)["config"]).get("item_list_id")
+            latest = self._latest_revision(value, list_id, item_id) if list_id else None
+            if latest is None:
+                raise ValueError("source was never submitted to this run")
+            document = self._payload(latest["payload"])
+            values = {**document.get("values", {}), field: text}
+            if same_values(json.loads(latest["payload"]), values):
+                return {"revision": latest["revision"], "changed": False}
+            stored = externalized(
+                self.journal.payloads, {"id": item_id, "values": values, "occurred_at": document["occurred_at"]}
+            )
+            payload = encoded(stored)
+            revision = insert(
+                value,
+                "list_item_revisions",
+                dict(
+                    list_id=list_id,
+                    id=item_id,
+                    revision=latest["revision"] + 1,
+                    occurred_at=document["occurred_at"],
+                    fingerprint=sha256(payload.encode()).hexdigest(),
+                    payload=payload,
+                    imported_at=created,
+                ),
+            )
+            return {"revision": revision["revision"], "changed": True}
+
+        return self._mutate(apply)
+
     def record_machine_feedback(
         self, run_id, classifier_id, classifier_revision, item_id, item_revision, label, comment, request_id, event
     ):

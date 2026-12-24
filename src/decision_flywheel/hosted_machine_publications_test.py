@@ -1339,3 +1339,33 @@ def test_set_policy_puts_the_text_in_the_current_config_once_changes_nothing_els
     assert {k: v for k, v in run_row["config"].items() if k != "policy"} == run_row_before["config"]
     assert policies_of(store.run(run_id)["config"]) == {"alpha": "Include launches and papers."}
     assert len(store.all_events(run_id)) == before_events and not sent and not model.calls
+
+
+def test_set_item_text_adds_a_revision_keeps_the_votes_on_the_old_one_and_decides_nothing(identity, monkeypatch):
+    (bff, worker, model, store, config, account, *_, sent, targets, app), wrapped = fixture(identity, monkeypatch)
+    run_id = targets[0].run_id
+    url = "/machine/publications/alpha/operations"
+    list_id = store.run(run_id)["config"]["item_list_id"]
+
+    async def go():
+        async with client(wrapped, config, account) as http:
+            await decide(http, worker, sent, new_item(text="A stub."))
+            await http.post(url, json=body("feedback", feedback_payload(), "fb-req-0001"))
+            calls, events = len(model.calls), len(store.all_events(run_id))
+            full = "A fuller text that was captured later."
+            first = await http.post(url, json=body("setItemText", {"itemId": "hn-1", "text": full}, "text-req-1"))
+            repeat = await http.post(url, json=body("setItemText", {"itemId": "hn-1", "text": full}, "text-req-2"))
+            unknown = await http.post(url, json=body("setItemText", {"itemId": "never-sent", "text": full}, "text-req-3"))
+            extra = await http.post(url, json=body("setItemText", {"itemId": "hn-1", "text": full, "title": "T"}, "text-req-4"))
+            empty = await http.post(url, json=body("setItemText", {"itemId": "hn-1", "text": " "}, "text-req-5"))
+            assert len(model.calls) == calls and not sent and len(store.all_events(run_id)) == events
+            return first.json(), repeat.json(), unknown.status_code, extra.status_code, empty.status_code
+
+    first, repeat, unknown, extra, empty = asyncio.run(go())
+    assert first["status"] == "saved" and first["itemRevision"] == 2 and first["itemId"] == "hn-1"
+    assert repeat["status"] == "unchanged" and repeat["itemRevision"] == 2
+    assert (unknown, extra, empty) == (409, 400, 400)
+    assert [row["label"] for row in store.item_labels(list_id, "hn-1", 1)] == ["include"]
+    assert store.item_labels(list_id, "hn-1", 2) == []
+    assert store.latest_item_content(list_id, "hn-1")["values"]["text"] == "A fuller text that was captured later."
+    assert store.item_revision(list_id, "hn-1", 1)["values"]["text"] == "A stub."
