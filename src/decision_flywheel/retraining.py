@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from hashlib import sha256
 from types import SimpleNamespace
@@ -506,6 +507,7 @@ def retrain(
     maximum_requests=None,
     maximum_votes_per_output=None,
     minimum_text_characters=0,
+    progress_keeper=None,
 ):
     """One task's whole job. Writes the result to the state, including when nothing was accepted."""
     store = runtime.console(target.account_id)
@@ -556,10 +558,18 @@ def retrain(
             policy_elements=policy_elements,
             maximum_votes_per_output=maximum_votes_per_output,
         )
-        result = await learn_iteration(plan, model, optimizer, directory, maximum_requests=maximum_requests)
+        result = await learn_iteration(
+            plan,
+            model,
+            optimizer,
+            directory,
+            maximum_requests=maximum_requests,
+            earlier_requests=progress_keeper.earlier_requests() if progress_keeper else (),
+        )
         return plan, result, root_cause_record, policy_record
 
-    plan, result, root_cause_record, policy_record = asyncio.run(root_causes_then_learn())
+    with progress_keeper or nullcontext():
+        plan, result, root_cause_record, policy_record = asyncio.run(root_causes_then_learn())
     summary = {
         "id": plan.identity,
         "due": list(due),
@@ -729,6 +739,20 @@ def maximum_votes_from(environment):
     return value
 
 
+def progress_keeper_from(environment, host, directory, run_id):
+    """Keeps a task's settled decision requests in ``CYCLOTRON_RETRAIN_PROGRESS_BUCKET``, or None when it is not set."""
+    bucket = environment.get("CYCLOTRON_RETRAIN_PROGRESS_BUCKET", "").strip()
+    if not bucket:
+        return None
+    from botocore.session import get_session
+
+    from .retraining_progress import ProgressKeeper, ProgressStorage
+
+    client = get_session().create_client("s3", region_name=host.config.region)
+    prefix = environment.get("CYCLOTRON_RETRAIN_PROGRESS_PREFIX", "retraining-progress").strip("/")
+    return ProgressKeeper(ProgressStorage(client, bucket, f"{prefix}/{run_id}/requests.jsonl.gz"), directory)
+
+
 def minimum_text_characters_from(environment):
     """The least text a voted item must hold to be learned from (``CYCLOTRON_RETRAIN_MINIMUM_TEXT_CHARACTERS``), 0 for none."""
     text = environment.get("CYCLOTRON_RETRAIN_MINIMUM_TEXT_CHARACTERS", "").strip()
@@ -755,9 +779,13 @@ def main():
         ),
     )
 
+    keepers = []
+
     def work():
         root_cause, skipped_reason = openai_root_cause(transport)
         with tempfile.TemporaryDirectory() as directory:
+            keeper = progress_keeper_from(os.environ, host, directory, run)
+            keepers.extend([keeper] if keeper else [])
             retrain(
                 host,
                 target,
@@ -772,9 +800,12 @@ def main():
                 maximum_requests=maximum_requests_from(os.environ),
                 maximum_votes_per_output=maximum_votes_from(os.environ),
                 minimum_text_characters=minimum_text_characters_from(os.environ),
+                progress_keeper=keeper,
             )
 
-    run_within(RUN_SECONDS, work, lambda failure: record_failure(host, target, failure))
+    run_within(
+        RUN_SECONDS, work, lambda failure: ([keeper.save_now() for keeper in keepers], record_failure(host, target, failure))
+    )
 
 
 if __name__ == "__main__":

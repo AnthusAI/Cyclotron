@@ -886,3 +886,36 @@ def test_votes_on_near_empty_items_are_left_out_only_when_a_minimum_is_set():
     assert [vote.item_id for vote in kept["alpha"]] == ["story"] and skipped == {"alpha": 1}
     assert minimum_text_characters_from({}) == 0
     assert minimum_text_characters_from({"CYCLOTRON_RETRAIN_MINIMUM_TEXT_CHARACTERS": "300"}) == 300
+
+
+def test_a_retrain_that_keeps_its_progress_lets_the_next_one_skip_every_call_the_first_paid_for(identity, monkeypatch, tmp_path):
+    from .retraining_progress import ProgressKeeper
+    from .retraining_progress_test import MemoryStorage
+
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+    storage = MemoryStorage()
+    first_model = SameProvider()
+    retrain(
+        worker,
+        target,
+        model=first_model,
+        optimizer=OptimizerAgent(Luna()),
+        principal=ROLE,
+        directory=tmp_path / "first",
+        progress_keeper=ProgressKeeper(storage, tmp_path / "first", every_seconds=3600),
+    )
+    assert storage.archive is not None
+    second_model = SameProvider()
+    RetrainingState(worker, account, target.run_id).change(lambda value: value.update(pending=None))
+    retrain(
+        worker,
+        target,
+        model=second_model,
+        optimizer=OptimizerAgent(Luna()),
+        principal=ROLE,
+        directory=tmp_path / "second",
+        progress_keeper=ProgressKeeper(storage, tmp_path / "second", every_seconds=3600),
+    )
+    assert first_model.calls > 0 and second_model.calls == 0
