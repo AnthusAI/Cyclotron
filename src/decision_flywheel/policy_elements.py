@@ -9,7 +9,6 @@ import json
 import re
 from dataclasses import dataclass
 
-MAXIMUM_ELEMENTS_PER_SITE = 10
 ELEMENT_NAME_PATTERN = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*")
 FINAL_DECISION_WORDS = re.compile(r"\b(relevant|relevance|should|include|exclude|worth)\b", re.IGNORECASE)
 MINIMUM_INSTRUCTION_CHARACTERS = 20
@@ -23,7 +22,7 @@ POLICY_ELEMENT_SYSTEM = (
     "For every element give: name (lowercase words joined by hyphens), instructions (the question, ending with a "
     "question mark), quote (one sentence copied exactly from the policy that the element comes from) and leans "
     "(include, exclude or unsure: which way a yes answer is expected to push the decision). "
-    f"Propose at most {MAXIMUM_ELEMENTS_PER_SITE} elements and only for rules the policy states. "
+    "Propose an element for every rule the policy states, and only for rules the policy states. "
     'Reply with one JSON object: {"elements": [{"name": "...", "instructions": "...", "quote": "...", "leans": "..."}]}.'
 )
 
@@ -77,8 +76,6 @@ async def propose_policy_elements(transport, policy, existing_tasks=()):
     accepted, refused = [], []
     for row in rows:
         reason = refusal_reason(row, policy, taken_names, taken_instructions)
-        if reason is None and len(accepted) >= MAXIMUM_ELEMENTS_PER_SITE:
-            reason = "more elements than a site may have"
         if reason is not None:
             refused.append({"name": str(row.get("name", "")) if isinstance(row, dict) else "", "reason": reason})
             continue
