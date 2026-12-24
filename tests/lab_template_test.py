@@ -21,6 +21,9 @@ REVIEWED_PENDING_PATHS: list[str] = [
     "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
     "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
     "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+    "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+    "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+    "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
 ]
 VERIFIER_ARN = {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cyclotron-lab-verifier"}
 
@@ -292,3 +295,6 @@ def test_the_retraining_task_always_carries_its_limits():
     assert settings["CYCLOTRON_RETRAIN_RUN_SECONDS"] == "5400"
     assert settings["CYCLOTRON_RETRAIN_MAXIMUM_VOTES_PER_OUTPUT"] == "1000"
     assert settings["CYCLOTRON_DECISION_CONCURRENCY"] == "24"
+    assert settings["CYCLOTRON_RETRAIN_UNVOTED_SAMPLE"] == "300"
+    assert settings["CYCLOTRON_RETRAIN_MAXIMUM_LABEL_SHARE_SHIFT"] == "0.15"
+    assert settings["CYCLOTRON_RETRAIN_MAXIMUM_FLIP_RATE"] == "0.35"

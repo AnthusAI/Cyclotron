@@ -1086,6 +1086,12 @@ Resources:
           Value: '10'
         - Name: CYCLOTRON_RETRAIN_RUN_SECONDS
           Value: '5400'
+        - Name: CYCLOTRON_RETRAIN_MAXIMUM_FLIP_RATE
+          Value: '0.35'
+        - Name: CYCLOTRON_RETRAIN_MAXIMUM_LABEL_SHARE_SHIFT
+          Value: '0.15'
+        - Name: CYCLOTRON_RETRAIN_UNVOTED_SAMPLE
+          Value: '300'
   RetrainingCheckSchedule:
     Type: AWS::Events::Rule
     Properties:

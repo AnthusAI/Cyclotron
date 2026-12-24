@@ -10,6 +10,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
+from types import SimpleNamespace
 
 from .bounded_answers import answers_for
 from .candidate_fitting import fit_candidate
@@ -21,6 +22,7 @@ from .iteration_transfer import iteration_record
 from .models import Item
 from .priming_context import decode_priming
 from .staged_optimization import optimize_stage
+from .unvoted_guard import UnvotedGuard, compare_unvoted
 from .vote_examples import labeled_examples, split_votes
 
 
@@ -37,6 +39,8 @@ class IterationPlan:
     root_causes: dict = field(default_factory=dict)  # Each due output's topics of why decisions and votes differ.
     policy_elements: dict = field(default_factory=dict)  # Each output's elements proposed from its written policy.
     maximum_votes_per_output: int | None = None  # A ceiling on the votes one site's iteration uses; None uses them all.
+    unvoted: tuple = ()  # Recent items nobody voted on, decided by the live and the new versions to see what moves.
+    unvoted_guard: object = None  # The limits on how far those answers may move; None measures without refusing.
 
 
 def _bind(engine, pools):
@@ -278,6 +282,12 @@ async def learn_iteration(plan: IterationPlan, model, optimizer, directory, maxi
                     before[output] = await _labels(
                         engine.wheels[output], incoming[output], labeled_examples(votes), pools[output], now
                     )
+            unvoted_rows = [SimpleNamespace(item=item) for item in plan.unvoted]
+            unvoted_before = {
+                output: await _labels(wheel, incoming[output], unvoted_rows, pools[output], now, phase="unvoted-before")
+                for output, wheel in engine.wheels.items()
+                if unvoted_rows
+            }
             for output in plan.due:
                 rows = await _learn_site(
                     engine,
@@ -314,6 +324,21 @@ async def learn_iteration(plan: IterationPlan, model, optimizer, directory, maxi
             harmed = sorted(output for output, row in siblings.items() if not row["accepted"])
             if harmed:
                 return {"record": None, "report": report, "siblings": siblings, "reason": f"significantly worse for {harmed}"}
+            unvoted = {}
+            for output, labels_before in unvoted_before.items():
+                wheel = engine.wheels[output]
+                if wheel.active.fingerprint != base[output]:
+                    labels_after = await _labels(wheel, wheel.active, unvoted_rows, pools[output], now, phase="unvoted-after")
+                    unvoted[output] = compare_unvoted(labels_before, labels_after, plan.unvoted_guard or UnvotedGuard())
+            moved = sorted(output for output, row in unvoted.items() if not row["accepted"])
+            if moved:
+                return {
+                    "record": None,
+                    "report": report,
+                    "siblings": siblings,
+                    "unvoted": unvoted,
+                    "reason": f"answers on items nobody voted on moved too much for {moved}",
+                }
             record = iteration_record(
                 engine,
                 identity=plan.identity,
@@ -325,4 +350,4 @@ async def learn_iteration(plan: IterationPlan, model, optimizer, directory, maxi
             )
     finally:
         engine.close()
-    return {"record": record, "report": report, "siblings": siblings}
+    return {"record": record, "report": report, "siblings": siblings, "unvoted": unvoted}

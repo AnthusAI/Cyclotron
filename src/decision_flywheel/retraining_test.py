@@ -941,3 +941,85 @@ def test_a_retrain_that_keeps_its_progress_lets_the_next_one_skip_every_call_the
         progress_keeper=ProgressKeeper(storage, tmp_path / "second", every_seconds=3600),
     )
     assert first_model.calls > 0 and second_model.calls == 0
+
+
+def unvoted_items_decided(identity_fixture, worker, sent, wrapped, config, account, count):
+    async def go():
+        async with client(wrapped, config, account) as http:
+            for n in range(1000, 1000 + count):
+                await decide(http, worker, sent, {"id": f"hn-{n}", "values": {"text": f"unvoted story {n}"}})
+
+    asyncio.run(go())
+
+
+def test_a_retrain_decides_recent_unvoted_items_with_both_versions_and_reports_how_far_the_answers_moved(
+    identity, monkeypatch, tmp_path
+):
+    from decision_flywheel.unvoted_guard import UnvotedGuard
+
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    unvoted_items_decided(identity, worker, sent, wrapped, config, account, 12)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+    summary = retrain(
+        worker,
+        target,
+        model=SameProvider(),
+        optimizer=OptimizerAgent(Luna()),
+        principal=ROLE,
+        directory=tmp_path,
+        unvoted_guard=UnvotedGuard(sample_size=8),
+    )
+    measured = summary["unvoted"]["alpha"]
+    assert measured["sampled"] == 8 and measured["accepted"]
+    assert 0 <= measured["flipRate"] <= 1
+    assert set(measured["labelShare"]) <= {"include", "exclude"}
+    assert summary["estimate"]["requests"] > 0
+
+
+def test_a_new_version_that_moves_unvoted_answers_too_far_is_refused_and_nothing_is_queued(identity, monkeypatch, tmp_path):
+    from decision_flywheel.unvoted_guard import UnvotedGuard
+
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    unvoted_items_decided(identity, worker, sent, wrapped, config, account, 12)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+    summary = retrain(
+        worker,
+        target,
+        model=SameProvider(),
+        optimizer=OptimizerAgent(Luna()),
+        principal=ROLE,
+        directory=tmp_path,
+        unvoted_guard=UnvotedGuard(sample_size=8, maximum_flip_rate=-1.0),
+    )
+    value = RetrainingState(worker, account, target.run_id).read().value
+    assert summary["unvoted"]["alpha"]["accepted"] is False and "changed" in summary["unvoted"]["alpha"]["reasons"][0]
+    assert value["pending"] is None and value["history"][-1]["adoption"] == "not-accepted"
+    assert "nobody voted on" in summary["reason"]
+
+
+def test_the_unvoted_sample_skips_voted_items_and_repeats_for_the_same_seed():
+    from decision_flywheel.unvoted_guard import UnvotedGuard, choose_unvoted_items, compare_unvoted, unvoted_guard_from
+
+    rows = [{"id": f"i{n}", "values": {"text": str(n)}} for n in range(50)]
+    first = choose_unvoted_items(rows, {"i3", "i4"}, 10, "seed")
+    assert first == choose_unvoted_items(rows, {"i3", "i4"}, 10, "seed")
+    assert len(first) == 10 and not {"i3", "i4"} & {item.id for item in first}
+    assert {item.id for item in choose_unvoted_items(rows, set(), 5, "seed", recent=5)} <= {f"i{n}" for n in range(45, 50)}
+    assert unvoted_guard_from({}) == UnvotedGuard()
+    guard = unvoted_guard_from(
+        {
+            "CYCLOTRON_RETRAIN_UNVOTED_SAMPLE": "300",
+            "CYCLOTRON_RETRAIN_MAXIMUM_LABEL_SHARE_SHIFT": "0.15",
+            "CYCLOTRON_RETRAIN_MAXIMUM_FLIP_RATE": "0.35",
+        }
+    )
+    assert guard == UnvotedGuard(300, 0.15, 0.35)
+    before = {f"i{n}": "exclude" for n in range(10)}
+    after = {**before, "i0": "include", "i1": "include", "i2": "include"}
+    verdict = compare_unvoted(before, after, UnvotedGuard(300, 0.35, 0.35))
+    assert verdict["flipped"] == 3 and verdict["flipRate"] == 0.3 and verdict["accepted"]
+    assert verdict["labelShare"]["include"] == {"before": 0.0, "after": 0.3}
+    wider = compare_unvoted(before, {**after, "i3": "include", "i4": "include"}, UnvotedGuard(300, 0.35, 0.35))
+    assert not wider["accepted"] and len(wider["reasons"]) == 2

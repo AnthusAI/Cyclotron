@@ -41,6 +41,7 @@ from .retraining_limits import (
 )
 from .retraining_root_cause import root_causes_for_due_outputs
 from .storage_errors import StorageConflict
+from .unvoted_guard import choose_unvoted_items, unvoted_guard_from
 from .vote_examples import Vote
 
 CHECK_EVENT = "retraining-check"
@@ -469,6 +470,14 @@ def _values(store, list_id, item_id, revision):
     return values.get("values", values)
 
 
+def unvoted_items_for(store, config, votes, definition, guard):
+    """The recent items nobody voted on that both versions decide, or none when the guard is off."""
+    if guard is None or not guard.sample_size:
+        return ()
+    voted = {vote.item_id for rows in votes.values() for vote in rows}
+    return choose_unvoted_items(store.snapshot_items(config["item_list_id"]), voted, guard.sample_size, definition.seed)
+
+
 def learned_summary(result, votes):
     return {
         output: {
@@ -524,6 +533,7 @@ def retrain(
     minimum_text_characters=0,
     maximum_dollars=None,
     progress_keeper=None,
+    unvoted_guard=None,
 ):
     """One task's whole job. Writes the result to the state, including when nothing was accepted."""
     store = runtime.console(target.account_id)
@@ -540,7 +550,8 @@ def retrain(
     )
     if near_empty_votes_skipped:
         due = tuple(output for output in due if votes.get(output))
-    cost_estimate = estimate_decision_cost(due, votes, maximum_votes_per_output)
+    unvoted = unvoted_items_for(store, config, votes, definition, unvoted_guard)
+    cost_estimate = estimate_decision_cost(due, votes, maximum_votes_per_output, len(unvoted))
     print(
         json.dumps({"event": "retraining_estimate", "due": list(due), **cost_estimate, "maximumDollars": maximum_dollars}),
         flush=True,
@@ -579,6 +590,8 @@ def retrain(
             root_causes=root_causes,
             policy_elements=policy_elements,
             maximum_votes_per_output=maximum_votes_per_output,
+            unvoted=unvoted,
+            unvoted_guard=unvoted_guard,
         )
         result = await learn_iteration(
             plan,
@@ -597,6 +610,7 @@ def retrain(
         "due": list(due),
         "report": result["report"],
         "siblings": result.get("siblings", {}),
+        "unvoted": result.get("unvoted", {}),
         "reason": result.get("reason"),
         "calls": {"decision": getattr(model, "requests", None), "optimizer": getattr(transport, "calls", None)},
         "rootCauses": root_cause_record,
@@ -824,6 +838,7 @@ def main():
                 maximum_votes_per_output=maximum_votes_from(os.environ),
                 minimum_text_characters=minimum_text_characters_from(os.environ),
                 maximum_dollars=maximum_dollars_from(os.environ),
+                unvoted_guard=unvoted_guard_from(os.environ),
                 progress_keeper=keeper,
             )
 
