@@ -29,6 +29,15 @@ from .machine_access import MachineActor
 from .optimizer_agent import OptimizerAgent
 from .policy_elements import propose_policy_elements
 from .retrain_trigger import STARTING_REQUIREMENT, LiveDecision, next_requirement, retrain_due
+from .retraining_limits import (
+    estimate_decision_cost,
+    hours_since_the_last_task,
+    maximum_dollars_from,
+    minimum_hours_between_from,
+    minimum_new_disagreements_from,
+    refuse_when_over_the_cap,
+    run_seconds_from,
+)
 from .retraining_root_cause import root_causes_for_due_outputs
 from .storage_errors import StorageConflict
 from .vote_examples import Vote
@@ -189,7 +198,7 @@ def look_up_older_decisions(store, run_id, state, *, deadline=None, clock=time.m
     save(position == 0)
 
 
-def due_outputs(state):
+def due_outputs(state, minimum_disagreements=None):
     """Every output's trigger decision, from the votes in the state."""
     decisions = {}
     for output, rows in state["votes"].items():
@@ -205,6 +214,9 @@ def due_outputs(state):
             seen=state["seen"].get(output, {}),
             requirement=state["requirement"].get(output, STARTING_REQUIREMENT),
             claimed_accuracy=state["claimed"].get(output),
+            minimum_disagreements=minimum_new_disagreements_from(os.environ)
+            if minimum_disagreements is None
+            else minimum_disagreements,
         )
     return decisions
 
@@ -237,6 +249,9 @@ def may_start(state, now):
 
     Without the day, eleven failures (the cause fixed in a later release) put the next try three weeks out and the run never retrained."""
     if state["pending"] is not None:
+        return False
+    hours_since = hours_since_the_last_task(state, now)
+    if hours_since is not None and hours_since < minimum_hours_between_from(os.environ):
         return False
     wait = min(RETRY_AFTER_SECONDS * 2 ** min(state["failures"], 32), MAX_RETRY_AFTER_SECONDS)
     return state["started"] is None or now >= state["started"] + wait
@@ -506,6 +521,7 @@ def retrain(
     maximum_requests=None,
     maximum_votes_per_output=None,
     minimum_text_characters=0,
+    maximum_dollars=None,
 ):
     """One task's whole job. Writes the result to the state, including when nothing was accepted."""
     store = runtime.console(target.account_id)
@@ -522,6 +538,12 @@ def retrain(
     )
     if near_empty_votes_skipped:
         due = tuple(output for output in due if votes.get(output))
+    cost_estimate = estimate_decision_cost(due, votes, maximum_votes_per_output)
+    print(
+        json.dumps({"event": "retraining_estimate", "due": list(due), **cost_estimate, "maximumDollars": maximum_dollars}),
+        flush=True,
+    )
+    refuse_when_over_the_cap(cost_estimate, maximum_dollars)
     priming, parent, live = live_store(runtime, target.account_id, config)
 
     async def root_causes_then_learn():
@@ -570,6 +592,7 @@ def retrain(
         "rootCauses": root_cause_record,
         "policyElements": policy_record,
         "nearEmptyVotesSkipped": near_empty_votes_skipped,
+        "estimate": cost_estimate,
     }
     print(
         json.dumps(
@@ -772,9 +795,10 @@ def main():
                 maximum_requests=maximum_requests_from(os.environ),
                 maximum_votes_per_output=maximum_votes_from(os.environ),
                 minimum_text_characters=minimum_text_characters_from(os.environ),
+                maximum_dollars=maximum_dollars_from(os.environ),
             )
 
-    run_within(RUN_SECONDS, work, lambda failure: record_failure(host, target, failure))
+    run_within(run_seconds_from(os.environ, RUN_SECONDS), work, lambda failure: record_failure(host, target, failure))
 
 
 if __name__ == "__main__":
