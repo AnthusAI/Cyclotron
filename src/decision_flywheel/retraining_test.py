@@ -991,3 +991,94 @@ def test_a_run_that_adopted_nothing_still_carries_the_time_it_ended(identity, mo
     retrain(worker, target, model=SameProvider(), optimizer=OptimizerAgent(Luna()), principal=ROLE, directory=tmp_path)
     row = RetrainingState(worker, account, target.run_id).read().value["history"][-1]
     assert row["adoption"] == "not-accepted" and row["at"]
+
+
+def test_an_adopted_iteration_can_be_put_back_with_no_model_call_and_put_forward_again(identity, monkeypatch, tmp_path):
+    from decision_flywheel.retraining import live_store
+    from decision_flywheel.retraining_revert import revert_current_iteration
+
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    ecs = Ecs()
+    check_run(worker, target, ecs, SETTINGS)
+    monkeypatch.undo()
+    run_config = store.run(target.run_id)["config"]
+    priming_before, _, versions_before = live_store(worker, account, run_config)
+    retrain(worker, target, model=SameProvider(), optimizer=OptimizerAgent(Luna()), principal=ROLE, directory=tmp_path)
+    asyncio.run(worker.worker().sweep())
+    check_run(worker, target, ecs, SETTINGS)
+    state = RetrainingState(worker, account, target.run_id)
+    adopted_iteration = state.read().value["current"]
+    priming_adopted, _, versions_adopted = live_store(worker, account, run_config)
+    assert versions_adopted != versions_before
+
+    calls = len(model.calls)
+    reverted = revert_current_iteration(worker, target, principal=ROLE)
+    assert reverted["revertedIteration"] == adopted_iteration["id"] and reverted["outputs"] == ["alpha"]
+    asyncio.run(worker.worker().sweep())
+    check_run(worker, target, ecs, SETTINGS)
+    priming_reverted, _, versions_reverted = live_store(worker, account, run_config)
+    from decision_flywheel.hosted_publications import read_iteration
+
+    replaced = read_iteration(worker, account, adopted_iteration)["previous"]
+    assert versions_before == {}
+    assert versions_reverted["alpha"] == replaced["alpha"]
+    assert versions_reverted["alpha"]["head"] is None
+    assert versions_reverted != versions_adopted
+    assert {cid: rows for cid, rows in priming_reverted.items() if rows} == priming_before
+    assert state.read().value["current"]["id"] == reverted["id"]
+    assert state.read().value["history"][-1]["adoption"] == "completed"
+    assert len(model.calls) == calls
+
+    forward = revert_current_iteration(worker, target, principal=ROLE)
+    asyncio.run(worker.worker().sweep())
+    check_run(worker, target, ecs, SETTINGS)
+    priming_again, _, versions_again = live_store(worker, account, run_config)
+    assert versions_again == versions_adopted
+    assert priming_again == priming_adopted
+    assert forward["revertedIteration"] == reverted["id"]
+    assert len(model.calls) == calls
+
+
+def test_a_revert_refuses_before_anything_is_adopted_and_while_an_adoption_waits(identity, monkeypatch, tmp_path):
+    import pytest
+
+    from decision_flywheel.retraining_revert import AdoptionStillWaiting, NothingAdopted, revert_current_iteration
+
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+    with pytest.raises(NothingAdopted):
+        revert_current_iteration(worker, target, principal=ROLE)
+    retrain(worker, target, model=SameProvider(), optimizer=OptimizerAgent(Luna()), principal=ROLE, directory=tmp_path)
+    with pytest.raises(AdoptionStillWaiting):
+        revert_current_iteration(worker, target, principal=ROLE)
+
+
+def test_a_revert_names_only_outputs_the_iteration_changed():
+    import pytest
+
+    from decision_flywheel.iteration_transfer import NothingToPutBack, reverting_record
+
+    adopted = {
+        "id": "one",
+        "versions": {"alpha": {"classifier": {"v": 2}}},
+        "examples": {"alpha": ["new pool"]},
+        "previous": {"alpha": {"v": 1}},
+        "previousExamples": {"alpha": ["old pool"]},
+    }
+    record = reverting_record(adopted, identity="two", outputs=["alpha"])
+    assert record["parent"] == "one" and record["versions"]["alpha"]["classifier"] == {"v": 1}
+    assert record["examples"] == {"alpha": ["old pool"]} and record["previous"] == {"alpha": {"v": 2}}
+    with pytest.raises(NothingToPutBack):
+        reverting_record(adopted, identity="three", outputs=["beta"])
+    with pytest.raises(NothingToPutBack):
+        reverting_record({"id": "old", "versions": {}}, identity="four")
+
+
+def test_a_task_started_to_revert_does_not_learn(monkeypatch):
+    from decision_flywheel.retraining_revert import revert_requested, reverting_outputs_from
+
+    assert not revert_requested({})
+    assert revert_requested({"CYCLOTRON_RETRAIN_ACTION": " revert "})
+    assert reverting_outputs_from({"CYCLOTRON_RETRAIN_REVERT_OUTPUTS": "alpha, beta,"}) == ["alpha", "beta"]
+    assert reverting_outputs_from({}) is None
