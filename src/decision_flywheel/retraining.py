@@ -469,7 +469,7 @@ def retrain(
             root_cause_record = {output: {"status": "skipped", "reason": root_cause_skipped_reason} for output in due}
         else:
             root_causes, root_cause_record = await root_causes_for_due_outputs(
-                root_cause, due, votes, current["votes"], {s.id: s for s in definition.classifiers}
+                root_cause, due, votes, current["votes"], {s.id: s for s in definition.classifiers}, definition.seed
             )
         plan = IterationPlan(
             identity=str(uuid4()),

@@ -60,6 +60,12 @@ def _one_per_text(votes, task):
     return tuple(kept)
 
 
+def training_votes(votes, task, seed):
+    """The votes a site may learn from: one per text, without the evaluation votes that its new version is judged on."""
+    examples, _ = split_votes(_one_per_text(votes, task), seed)
+    return examples
+
+
 def _examples(primed, rows):
     """The accepted examples plus these votes, where a vote replaces an earlier example of the same item."""
     voted = {row.item.id for row in rows}

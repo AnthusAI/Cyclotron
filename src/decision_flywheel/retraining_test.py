@@ -491,7 +491,7 @@ def test_a_retrain_hands_the_prompt_writer_topics_of_why_decisions_and_votes_dif
         root_cause=root_cause,
     )
     ran = summary["rootCauses"]["alpha"]
-    assert ran["status"] == "ran" and sum(ran["confusion"].values()) == 24
+    assert ran["status"] == "ran" and 0 < sum(ran["confusion"].values()) < 24
     assert 0 < ran["embeddingCalls"] <= 20 and ran["estimatedCostDollars"] >= 0
     assert 0 < transport.calls <= 60
     assert RecordingLuna.briefings_with_root_causes > 0
@@ -694,7 +694,12 @@ def test_every_root_cause_outcome_is_printed_to_the_task_log_so_a_failed_run_sti
 
     asyncio.run(
         root_causes_for_due_outputs(
-            object(), ("alpha",), {}, {}, {"alpha": SimpleNamespace(positive_label="yes", input_field="text")}
+            object(),
+            ("alpha",),
+            {},
+            {},
+            {"alpha": SimpleNamespace(positive_label="yes", input_field="text", task=SimpleNamespace(input_field="text"))},
+            "seed",
         )
     )
     printed = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
@@ -769,3 +774,28 @@ def test_topics_of_why_decisions_differ_shrink_the_raw_evidence_in_the_briefing(
     assert briefing_budget(SimpleNamespace(optimizer=provider, root_cause_topics={"a": 1})) == ROOT_CAUSE_BRIEFING_CHARS
     assert briefing_budget(SimpleNamespace(optimizer=SimpleNamespace(), root_cause_topics={"a": 1})) == ROOT_CAUSE_BRIEFING_CHARS
     assert briefing_budget(SimpleNamespace(optimizer=SimpleNamespace(), root_cause_topics={})) is None
+
+
+def test_votes_the_new_version_is_judged_on_never_reach_the_root_cause_step():
+    from .models import DecisionTask
+    from .retraining_root_cause import root_causes_for_due_outputs
+    from .vote_examples import Vote, split_votes
+
+    task = DecisionTask("alpha", ("include", "exclude"), "Relevant?")
+    votes = tuple(
+        Vote("alpha", f"item-{n}", {"text": f"story {n}"}, "include" if n % 2 else "exclude", "why") for n in range(200)
+    )
+    state = {vote.item_id: {"decided": {"label": "include", "confidence": 0.9}} for vote in votes}
+    _, evaluation = split_votes(votes, "seed")
+    assert evaluation
+    seen = []
+
+    class Recorder:
+        async def analyze(self, output, records):
+            seen.extend(record.item_id for record in records)
+            raise RuntimeError("stop here")
+
+    spec = SimpleNamespace(positive_label="include", input_field="text", task=task)
+    asyncio.run(root_causes_for_due_outputs(Recorder(), ("alpha",), {"alpha": votes}, {"alpha": state}, {"alpha": spec}, "seed"))
+    held_out = {vote.item_id for vote in evaluation}
+    assert seen and not held_out & set(seen)

@@ -8,6 +8,7 @@ import json
 import tempfile
 from dataclasses import dataclass
 
+from .iteration_learning import training_votes
 from .topic_root_cause import CallBudget, LabeledPrediction, k_means_topic_model, run_topic_analysis
 
 CHAT_INPUT_DOLLARS_PER_MILLION = 0.10
@@ -134,15 +135,17 @@ def optimizer_view(report):
     }
 
 
-async def root_causes_for_due_outputs(root_cause, due, votes, state_votes, specs):
+async def root_causes_for_due_outputs(root_cause, due, votes, state_votes, specs, seed):
     """Each due output's topics for the prompt writer, and a record of what happened for every due output.
 
-    The record says plainly when the step was skipped or failed and why, so it can never be skipped silently.
+    The record says plainly when the step was skipped or failed and why, so it can never be skipped silently. Only the
+    votes a site learns from are explained: the evaluation votes its new version is judged on never reach the prompt writer.
     """
     found, record = {}, {}
     for output in due:
         spec = specs[output]
-        records = records_for_output(votes.get(output, ()), state_votes.get(output, {}), spec.positive_label, spec.input_field)
+        learnable = training_votes(votes.get(output, ()), spec.task, seed)
+        records = records_for_output(learnable, state_votes.get(output, {}), spec.positive_label, spec.input_field)
         if not records:
             record[output] = {"status": "skipped", "reason": "no voted item has a live decision on record"}
             continue
