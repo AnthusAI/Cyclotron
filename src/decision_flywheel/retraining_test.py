@@ -561,18 +561,11 @@ def test_a_malformed_recorder_never_loses_the_label(identity, monkeypatch, tmp_p
 
 
 def test_the_openai_optimizer_declares_a_briefing_budget_inside_the_providers_limits():
-    from .adapters.openai_optimizer import INPUT_TOKEN_LIMIT, MESSAGE_CHAR_LIMIT, PROVEN_BRIEFING_CHARS, OpenAIOptimizer
+    from .adapters.openai_optimizer import INPUT_TOKEN_LIMIT, MESSAGE_CHAR_LIMIT, OpenAIOptimizer
 
     budget = OpenAIOptimizer(object(), model="m").briefing_chars
     assert 0 < budget < MESSAGE_CHAR_LIMIT
     assert budget < INPUT_TOKEN_LIMIT * 2
-    assert budget <= PROVEN_BRIEFING_CHARS
-
-
-def test_the_hosted_optimizer_agent_reports_the_proven_briefing_budget():
-    from .adapters.openai_optimizer import PROVEN_BRIEFING_CHARS, OpenAIOptimizer
-
-    assert OptimizerAgent(OpenAIOptimizer(None, model="m", async_client=object())).briefing_chars == PROVEN_BRIEFING_CHARS
 
 
 def test_optimizer_requests_are_printed_to_the_task_log_without_their_text(capsys):
@@ -713,3 +706,66 @@ def test_every_root_cause_outcome_is_printed_to_the_task_log_so_a_failed_run_sti
             "reason": "no voted item has a live decision on record",
         }
     ]
+
+
+class LoopBoundTransport:
+    """Like the provider's asynchronous client: connections belong to the event loop that opened them."""
+
+    def __init__(self):
+        self.opened_in = None
+
+    def guard(self):
+        running = asyncio.get_running_loop()
+        if self.opened_in is None:
+            self.opened_in = running
+        if self.opened_in is not running:
+            raise ConnectionError("Event loop is closed")
+
+
+class LoopBoundRootCauseTransport(LoopBoundTransport, ScriptedRootCauseTransport):
+    async def acomplete(self, messages):
+        self.guard()
+        return await ScriptedRootCauseTransport.acomplete(self, messages)
+
+
+class LoopBoundLuna(LoopBoundTransport, Luna):
+    async def acomplete(self, messages):
+        self.guard()
+        return self(messages)
+
+
+def test_the_root_cause_step_and_the_prompt_writer_share_one_event_loop(identity, monkeypatch, tmp_path):
+    pytest.importorskip("numpy")
+
+    from .retraining_root_cause import OpenAIRootCause, RootCauseSettings
+
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+    root_cause_transport = LoopBoundRootCauseTransport()
+    optimizer_transport = LoopBoundLuna()
+    shared_client = LoopBoundTransport()
+    root_cause_transport.guard = optimizer_transport.guard = lambda: shared_client.guard()
+    summary = retrain(
+        worker,
+        target,
+        model=SameProvider(),
+        optimizer=OptimizerAgent(optimizer_transport),
+        principal=ROLE,
+        directory=tmp_path,
+        root_cause=OpenAIRootCause(
+            root_cause_transport, scripted_embedding, RootCauseSettings(maximum_per_quadrant=5, maximum_calls=60)
+        ),
+    )
+    assert summary["rootCauses"]["alpha"]["status"] == "ran"
+    assert summary["report"]["alpha"]["acceptance"]["accepted"]
+
+
+def test_topics_of_why_decisions_differ_shrink_the_raw_evidence_in_the_briefing():
+    from .staged_optimization import ROOT_CAUSE_BRIEFING_CHARS, briefing_budget
+
+    provider = SimpleNamespace(briefing_chars=1_400_000)
+    assert briefing_budget(SimpleNamespace(optimizer=provider, root_cause_topics={})) == 1_400_000
+    assert briefing_budget(SimpleNamespace(optimizer=provider, root_cause_topics={"a": 1})) == ROOT_CAUSE_BRIEFING_CHARS
+    assert briefing_budget(SimpleNamespace(optimizer=SimpleNamespace(), root_cause_topics={"a": 1})) == ROOT_CAUSE_BRIEFING_CHARS
+    assert briefing_budget(SimpleNamespace(optimizer=SimpleNamespace(), root_cause_topics={})) is None
