@@ -790,6 +790,11 @@ def main():
     host = runtime()
     account, run = os.environ["CYCLOTRON_RETRAIN_ACCOUNT"], os.environ["CYCLOTRON_RETRAIN_RUN"]
     target = next(t for t in configured_targets(host) if t.account_id == account and t.run_id == run)
+    from .retraining_revert import main_revert, revert_requested
+
+    if revert_requested():
+        main_revert(host, target)
+        return
     config = host.console(account).run(run)["config"]
     model, _ = host.model_factory(config)
     from botocore.session import get_session

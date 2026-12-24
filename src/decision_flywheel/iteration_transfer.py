@@ -39,11 +39,16 @@ def current_iteration(engine) -> str | None:
     return stored[0] if stored else None
 
 
-def iteration_record(engine, *, identity, parent, base, examples, voted, acceptance) -> dict:
+def iteration_record(
+    engine, *, identity, parent, base, examples, voted, acceptance, previous_versions=None, previous_examples=None
+) -> dict:
     """What adopting needs: the iteration it grew from, the new versions, and each new version's whole example pool.
 
     The live store takes these pools as they are, because a fitted classifier names the exact context it was fitted in.
     ``voted`` names the examples that are operational items, which may still be sent for a decision.
+
+    ``previous_versions`` and ``previous_examples`` are what each new version replaces, so that putting it back needs
+    no learning and no model: ``reverting_record`` turns them into a record that adopts like any other.
     """
     tasks = {cid: spec.task for cid, spec in engine.specs.items()}
     versions = {cid: version_record(wheel) for cid, wheel in engine.wheels.items() if wheel.active.fingerprint != base[cid]}
@@ -51,7 +56,7 @@ def iteration_record(engine, *, identity, parent, base, examples, voted, accepta
     for version in versions.values():
         for fingerprint, generation in version["requests"].items():
             settled[fingerprint] = {"generation": generation, "payload": engine.shared.storage.get(fingerprint).payload}
-    return {
+    record = {
         "id": identity,
         "parent": parent,
         "versions": versions,
@@ -59,6 +64,41 @@ def iteration_record(engine, *, identity, parent, base, examples, voted, accepta
         "examples": encode_priming(dict(examples), tasks, redact=engine.priming_redaction),
         "voted": sorted(voted),
         "acceptance": dict(acceptance),
+    }
+    if previous_versions is not None:
+        record["previous"] = {cid: json.loads(encode(asdict(previous_versions[cid]))) for cid in versions}
+        record["previousExamples"] = {cid: previous_examples[cid] for cid in versions}
+    return record
+
+
+class NothingToPutBack(ValueError):
+    """The iteration cannot be reverted: it did not keep what it replaced, or the outputs named were not changed by it."""
+
+
+def reverting_record(record, *, identity, outputs=None) -> dict:
+    """A record that makes the versions an adopted iteration replaced live again, with their example pools.
+
+    It names the adopted iteration as its parent, so it adopts only while that one is current. It carries the versions it
+    replaces as its own previous ones, so putting a revert back is the same operation. No answer is imported: every answer
+    a replaced version depends on is still in the live store, which adoption only adds to.
+    """
+    if "previous" not in record:
+        raise NothingToPutBack("this iteration did not keep the versions it replaced")
+    chosen = sorted(record["previous"] if outputs is None else outputs)
+    unknown = [cid for cid in chosen if cid not in record["previous"]]
+    if unknown or not chosen:
+        raise NothingToPutBack(f"this iteration did not change {unknown or 'any output'}")
+    return {
+        "id": identity,
+        "parent": record["id"],
+        "versions": {cid: {"classifier": record["previous"][cid], "answers": {}, "requests": {}} for cid in chosen},
+        "requests": {},
+        "examples": {cid: record["previousExamples"][cid] for cid in chosen},
+        "voted": [],
+        "acceptance": {cid: {"revertedIteration": record["id"]} for cid in chosen},
+        "previous": {cid: record["versions"][cid]["classifier"] for cid in chosen},
+        "previousExamples": {cid: record["examples"].get(cid, record["previousExamples"][cid]) for cid in chosen},
+        "revertedIteration": record["id"],
     }
 
 
