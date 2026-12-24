@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .bounded_answers import answers_for
 from .candidate_fitting import fit_candidate
+from .element_selection import select_elements
 from .embedded_cyclotron import Cyclotron
 from .flywheel import FittedClassifier, _normalized_text, _restore, development_assignment
 from .iteration_acceptance import accept_iteration
@@ -138,6 +139,11 @@ async def _learn_site(
     config = incoming.config.apply({**proposal, "example_ids": [row.item.id for row in fit_pool]}, fit_pool)
     pools[output] = fit_pool
     engine.shared.bind_context({**{c: w.active.config for c, w in engine.wheels.items()}, output: config}, pools)
+    element_selection = await select_elements(wheel, config, fit_pool, now)
+    if element_selection.dropped_names:
+        proposal["tasks"] = [task for task in proposal["tasks"] if task["name"] in element_selection.kept_names]
+        config = incoming.config.apply({**proposal, "example_ids": [row.item.id for row in fit_pool]}, fit_pool)
+        engine.shared.bind_context({**{c: w.active.config for c, w in engine.wheels.items()}, output: config}, pools)
     candidate = await _fit(wheel, config, fit_pool)
     after = await _labels(wheel, candidate, scored, fit_pool, now)
     acceptance = accept_iteration(evaluation, before, after, total_votes=len(votes))
@@ -145,6 +151,7 @@ async def _learn_site(
         "acceptance": acceptance,
         "rubric": proposal["rubric"],
         "elements": proposal["tasks"],
+        "elementVerdicts": element_selection.verdicts,
         "rationale": {
             "rubric": (rubric.get("proposal") or {}).get("rationale"),
             "elements": (elements.get("proposal") or {}).get("rationale"),

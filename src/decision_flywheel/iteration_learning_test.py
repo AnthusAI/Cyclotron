@@ -1,5 +1,6 @@
 import asyncio
 import json
+from hashlib import sha256
 
 from .adapters.optimizer_transport import validate_optimizer_transport  # noqa: F401
 from .embedded_cyclotron import ClassifierSpec, Cyclotron, CyclotronDefinition
@@ -47,6 +48,50 @@ class Luna:
         else:
             proposal = {"rubric": "Keep what the editors keep.", "rationale": "from the votes"}
         return OptimizerReply(json.dumps(proposal), "scripted", {}, ())
+
+
+USELESS_ELEMENT_NAMES = ("is-long", "has-a-quote", "mentions-a-number")
+
+
+class ModelThatSeesTheLaunchCue(Model):
+    """Answers the launch element from the story's text and every other element by an arbitrary hash of it."""
+
+    async def classify_many(self, configs, target, training, **kwargs):
+        answered = await DecisionOnlyModel.classify_many(self, configs, target, training, **kwargs)
+        text = target.values["text"]
+        for identifier, config in configs.items():
+            for task in config.tasks:
+                cued = (
+                    "launch" in text if task.name == "is-launch" else sha256(f"{task.name}{text}".encode()).digest()[0] % 2 == 0
+                )
+                answered.answers[identifier][task.name] = DecisionResult(
+                    task.labels[0] if cued else task.labels[-1],
+                    {task.labels[0]: 0.9 if cued else 0.1, task.labels[-1]: 0.1 if cued else 0.9},
+                )
+        return answered
+
+
+class OptimizerThatProposesTheLaunchElementAndUselessOnes(Luna):
+    def __call__(self, messages):
+        reply = super().__call__(messages)
+        proposal = json.loads(reply.content)
+        if "tasks" in proposal:
+            proposal["tasks"] = [
+                {"name": name, "labels": ["yes", "no"], "instructions": f"{name}?"}
+                for name in ("is-launch", *USELESS_ELEMENT_NAMES)
+            ]
+        return OptimizerReply(json.dumps(proposal), "scripted", {}, ())
+
+
+def votes_with_a_hidden_launch_rule(count, output="one"):
+    rows = []
+    for n in range(count):
+        looks_relevant, is_launch = n % 2 == 1, (n // 2) % 2 == 1
+        text = f"{'yes' if looks_relevant else 'no'} {'launch' if is_launch else 'plain'} story {n} {output}"
+        rows.append(
+            Vote(output, f"{output}-{n}", {"text": text}, "include" if looks_relevant and not is_launch else "exclude", "")
+        )
+    return tuple(rows)
 
 
 def definition():
@@ -252,3 +297,31 @@ def test_an_earlier_output_that_is_worse_with_the_later_one_live_refuses_the_who
     result = asyncio.run(learn_iteration(plan(votes=both, due=("one", "two")), Model(), OptimizerAgent(Luna()), tmp_path))
     assert result["record"] is None
     assert "one" in result["reason"] and "two" not in result["reason"]
+
+
+def test_only_the_element_that_detects_the_hidden_rule_stays_and_the_useless_ones_are_dropped(tmp_path):
+    result = asyncio.run(
+        learn_iteration(
+            plan(votes={"one": votes_with_a_hidden_launch_rule(160), "two": ()}),
+            ModelThatSeesTheLaunchCue(),
+            OptimizerAgent(OptimizerThatProposesTheLaunchElementAndUselessOnes()),
+            tmp_path,
+        )
+    )
+    report = result["report"]["one"]
+    assert [element["name"] for element in report["elements"]] == ["is-launch"]
+    assert report["elementVerdicts"]["is-launch"]["kept"]
+    assert not any(report["elementVerdicts"][name]["kept"] for name in USELESS_ELEMENT_NAMES)
+    assert all(report["elementVerdicts"][name]["reason"] for name in USELESS_ELEMENT_NAMES)
+    assert report["acceptance"]["accepted"]
+
+
+def test_an_element_that_adds_nothing_to_the_main_decision_is_dropped_with_its_reason_recorded():
+    from .element_selection import select_elements_from_answers
+
+    main = [0.8 if n % 2 else 0.2 for n in range(60)]
+    votes_as_positive = [n % 2 == 1 for n in range(60)]
+    noise = [[0.9 if sha256(f"noise{n}".encode()).digest()[0] % 2 else 0.1] for n in range(60)]
+    selection = select_elements_from_answers(main, votes_as_positive, {"noise": noise})
+    assert selection.kept_names == () and selection.dropped_names == ("noise",)
+    assert "not above zero" in selection.verdicts["noise"]["reason"]

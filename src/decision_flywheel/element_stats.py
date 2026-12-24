@@ -127,7 +127,8 @@ def percentile(values, q):
 def cv_gain(main, element, y, *, k=5, repeats=5, seed=0, bootstrap=500, level=0.90, min_per_class=5):
     """Cross-validated incremental value of ``element`` over ``main``.
 
-    ``main`` is P(positive class) from the main decision, ``element`` is P(yes) of the element question, ``y`` is
+    ``main`` is P(positive class) from the main decision, ``element`` is P(yes) of the element question (or, for an element with several answers, one list of answer
+    probabilities per story), ``y`` is
     1 for the positive class. In each of ``repeats`` stratified ``k``-fold splits both models are fitted on the
     training folds and scored on the held-out fold: base = logistic(logit(main)), augmented = logistic(logit(main)
     + element). Per story, log-loss gain = base loss - augmented loss (positive is better), averaged over the
@@ -142,7 +143,7 @@ def cv_gain(main, element, y, *, k=5, repeats=5, seed=0, bootstrap=500, level=0.
     if n != len(main) or n != len(element) or min(sum(y), n - sum(y)) < min_per_class:
         return None
     base_x = [[logit(p)] for p in main]
-    aug_x = [[logit(p), e] for p, e in zip(main, element)]
+    aug_x = [[logit(p), *(e if isinstance(e, (list, tuple)) else [e])] for p, e in zip(main, element)]
     rng = random.Random(seed)
     gain_ll, gain_acc = [0.0] * n, [0.0] * n
     base_ll, aug_ll, base_hit, aug_hit = 0.0, 0.0, 0.0, 0.0
