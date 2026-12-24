@@ -1272,6 +1272,35 @@ class S3ConsoleStorage:
 
         return self._mutate(apply)
 
+    def set_classifier_policy(self, run_id, classifier_id, policy):
+        """Put the written policy in the classifier's current config and in the run's copy of it, touching nothing else.
+
+        Returns the classifier's revision and whether anything was written. Nothing is saved when both already hold this text.
+        """
+        current = self.classifier(classifier_id)
+        run_row = next((row for row in self.run(run_id)["config"]["classifiers"] if row["id"] == classifier_id), None)
+        if run_row is None:
+            raise ValueError("the run has no such classifier")
+        catalog_has_it = current["config"].get("policy") == policy
+        run_has_it = run_row["config"].get("policy") == policy
+        if catalog_has_it and run_has_it:
+            return {"revision": current["revision"], "changed": False}
+        revision = current["revision"]
+        if not catalog_has_it:
+            revision = self.save_classifier(classifier_id, current["name"], {**current["config"], "policy": policy})["revision"]
+        if not run_has_it:
+
+            def apply(value):
+                run = self._run(value, run_id)
+                config = load_config(run["config"])
+                for row in config["classifiers"]:
+                    if row["id"] == classifier_id:
+                        row["config"] = {**row["config"], "policy": policy}
+                run["config"] = encoded(config)
+
+            self._mutate(apply)
+        return {"revision": revision, "changed": True}
+
     def save_item_list(self, identifier, name):
         if not identifier or not name.strip():
             raise ValueError("item list identity and name required")

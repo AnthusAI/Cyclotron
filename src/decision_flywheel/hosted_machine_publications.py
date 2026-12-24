@@ -1,6 +1,6 @@
 """Machine routes for standing publication targets (SigV4 service principals, no human session).
 
-``POST /machine/bindings/{binding}/operations`` accepts ``decide``, ``status``, ``report`` and ``feedback``.
+``POST /machine/bindings/{binding}/operations`` accepts ``decide``, ``status``, ``report``, ``feedback`` and ``setPolicy``.
 ``GET  /machine/bindings/{binding}/commands/{jobId}`` polls a queued ``decide``.
 ``POST /machine/decisions`` queues one ``decide`` answering several bindings of a standing target.
 ``GET  /machine/decisions/{jobId}`` polls it and returns every requested binding's projection.
@@ -64,6 +64,7 @@ def _text(value, name, *, required=True):
     return value
 
 
+MAXIMUM_POLICY_CHARACTERS = 200_000
 RECORDERS = ("person", "agent", "automatic")
 
 
@@ -125,7 +126,7 @@ def install_machine_routes(app, runtime):
             if (
                 set(body) != keys
                 or body["contractVersion"] != contract
-                or name not in ("decide", "feedback", *READS)
+                or name not in ("decide", "feedback", "setPolicy", *READS)
                 or not isinstance(body["payload"], dict)
             ):
                 raise ValueError()
@@ -155,6 +156,8 @@ def install_machine_routes(app, runtime):
             return answer(contract, snapshot)
         if meta.get("pendingOutputs"):
             raise HTTPException(409, "publication criteria are pending")
+        if name == "setPolicy":
+            return answer(contract, await set_policy(account, target, binding, store, body["requestId"], payload))
         if name == "feedback":
             return answer(
                 contract,
@@ -185,6 +188,32 @@ def install_machine_routes(app, runtime):
         except ValueError as exc:
             return answer(contract, {**meta, "code": "request_conflict", "message": str(exc)}, 409)
         return answer(contract, {**meta, "jobId": job["id"], "status": job["status"]}, 202)
+
+    async def set_policy(account, target, binding, store, request_id, payload):
+        if set(payload) != {"output", "policy"}:
+            raise HTTPException(400, "setPolicy payload is exactly output and policy")
+        output, policy = _text(payload["output"], "output"), _text(payload["policy"], "policy")
+        if len(policy) > MAXIMUM_POLICY_CHARACTERS:
+            raise HTTPException(400, "policy is too long")
+        if output not in binding.outputs:
+            raise HTTPException(403, "output is not part of this publication binding")
+        try:
+            saved = await asyncio.to_thread(store.set_classifier_policy, target.run_id, output, policy)
+        except StorageUncertain:
+            raise HTTPException(503, "policy outcome uncertain; retry the same request id") from None
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        return {
+            "contractVersion": CONTRACT,
+            "accountId": account,
+            "publicationId": binding.publication_id,
+            "bindingRevision": binding.revision,
+            "operation": "setPolicy",
+            "status": "saved" if saved["changed"] else "unchanged",
+            "requestId": request_id,
+            "output": output,
+            "revision": saved["revision"],
+        }
 
     async def feedback(role, session, account, target, binding, run, store, request_id, payload, contract):
         try:
