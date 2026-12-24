@@ -3,14 +3,32 @@ import json
 
 from .adapters.optimizer_transport import validate_optimizer_transport  # noqa: F401
 from .embedded_cyclotron import ClassifierSpec, Cyclotron, CyclotronDefinition
-from .embedded_cyclotron_test import Model, item
+from .embedded_cyclotron_test import Model as DecisionOnlyModel
+from .embedded_cyclotron_test import item
 from .iteration_learning import IterationPlan, learn_iteration
 from .iteration_transfer import adopt_iteration
 from .journal import encode
-from .models import LabeledItem
+from .models import DecisionResult, LabeledItem
 from .optimizer_agent import OptimizerAgent, OptimizerReply
 from .priming_context import decode_priming, encode_priming
 from .vote_examples import Vote
+
+CONTROL_UNDER_TEST_IS_TASKS = '\\"control_under_test\\":\\"tasks\\"'
+
+
+class Model(DecisionOnlyModel):
+    """The scripted decision model, which also answers every decision element it is asked, by the same text cue."""
+
+    async def classify_many(self, configs, target, training, **kwargs):
+        answered = await super().classify_many(configs, target, training, **kwargs)
+        cued = "yes" in target.values["text"]
+        for identifier, config in configs.items():
+            for task in config.tasks:
+                first, last = task.labels[0], task.labels[-1]
+                answered.answers[identifier][task.name] = DecisionResult(
+                    first if cued else last, {first: 0.9 if cued else 0.1, last: 0.1 if cued else 0.9}
+                )
+        return answered
 
 
 class Luna:
@@ -21,7 +39,7 @@ class Luna:
     def __call__(self, messages):
         type(self).calls += 1
         text = json.dumps(messages)
-        if '"control_under_test": "tasks"' in text or 'control_under_test\\": \\"tasks' in text:
+        if CONTROL_UNDER_TEST_IS_TASKS in text:
             proposal = {
                 "tasks": [{"name": "beat", "labels": ["yes", "no"], "instructions": "Is it on the beat?"}],
                 "rationale": "a new element",
@@ -88,6 +106,15 @@ def test_a_due_site_gets_every_technique_and_the_live_store_can_adopt_the_result
     assert live.wheels["one"].active.head is not None
     assert live.wheels["one"].active.config.rubric == "Keep what the editors keep."
     assert len(live.wheels["one"].active.config.example_ids) == 32
+    live.close()
+
+
+def test_the_element_the_optimizer_proposes_is_in_the_finished_version_and_in_the_live_store_after_adoption(tmp_path):
+    result = asyncio.run(learn_iteration(plan(), Model(), OptimizerAgent(Luna()), tmp_path))
+    assert [element["name"] for element in result["report"]["one"]["elements"]] == ["beat"]
+    live = Cyclotron.open(tmp_path / "live", definition(), Model(), priming_examples=decode_priming(priming()))
+    assert asyncio.run(adopt_iteration(live, result["record"]))["adopted"]
+    assert [task.name for task in live.wheels["one"].active.config.tasks] == ["beat"]
     live.close()
 
 

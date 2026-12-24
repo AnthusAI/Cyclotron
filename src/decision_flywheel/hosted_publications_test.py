@@ -33,7 +33,19 @@ class OfflineModel:
     async def classify_many(self, configs, target, training, **kwargs):
         self.calls.append(tuple(configs))
         return BatchedAnswers(
-            {key: {"decision": DecisionResult("include", {"include": 0.8, "exclude": 0.2})} for key in configs}, "offline", {}, 1
+            {
+                key: {
+                    "decision": DecisionResult("include", {"include": 0.8, "exclude": 0.2}),
+                    **{
+                        task.name: DecisionResult(task.labels[0], {task.labels[0]: 0.6, task.labels[-1]: 0.4})
+                        for task in config.tasks
+                    },
+                }
+                for key, config in configs.items()
+            },
+            "offline",
+            {},
+            1,
         )
 
 
