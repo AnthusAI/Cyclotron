@@ -310,6 +310,7 @@ def test_only_the_element_that_detects_the_hidden_rule_stays_and_the_useless_one
     )
     report = result["report"]["one"]
     assert [element["name"] for element in report["elements"]] == ["is-launch"]
+    assert report["elementsAdded"] == ["is-launch"] and report["elementsRemoved"] == []
     assert report["elementVerdicts"]["is-launch"]["kept"]
     assert not any(report["elementVerdicts"][name]["kept"] for name in USELESS_ELEMENT_NAMES)
     assert all(report["elementVerdicts"][name]["reason"] for name in USELESS_ELEMENT_NAMES)

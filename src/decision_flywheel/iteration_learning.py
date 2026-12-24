@@ -169,6 +169,12 @@ async def _learn_site(
         "rubric": proposal["rubric"],
         "elements": proposal["tasks"],
         "elementVerdicts": element_selection.verdicts,
+        "elementsAdded": [
+            task["name"] for task in proposal["tasks"] if task["name"] not in {t.name for t in incoming.config.tasks}
+        ],
+        "elementsRemoved": [
+            task.name for task in incoming.config.tasks if task.name not in {t["name"] for t in proposal["tasks"]}
+        ],
         "agreementByContent": agreement_by_content_groups,
         "policyElements": [
             {"name": e.name, "leans": e.leans, "kept": element_selection.verdicts.get(e.name, {}).get("kept", False)}
