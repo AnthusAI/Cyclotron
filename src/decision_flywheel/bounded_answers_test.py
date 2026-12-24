@@ -35,3 +35,26 @@ def test_a_failure_is_raised():
         assert str(error) == "boom"
     else:
         raise AssertionError("the failure was swallowed")
+
+
+def test_the_in_flight_bound_comes_from_the_environment_within_limits():
+    import pytest
+
+    from .bounded_answers import CONCURRENCY, concurrency_from
+
+    assert concurrency_from({}) == CONCURRENCY
+    assert concurrency_from({"CYCLOTRON_DECISION_CONCURRENCY": " 48 "}) == 48
+    for bad in ("0", "65", "many"):
+        with pytest.raises(ValueError):
+            concurrency_from({"CYCLOTRON_DECISION_CONCURRENCY": bad})
+
+
+def test_progress_lines_say_how_long_the_phase_has_taken_and_how_many_questions_each_call_asks(capsys):
+    import json
+    from types import SimpleNamespace
+
+    config = SimpleNamespace(tasks=("a", "b"))
+    asyncio.run(answers_for(_Wheel(), config, list(range(100)), (), None, phase="fit", concurrency=10))
+    line = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert line["phase"] == "fit" and line["done"] == line["of"] == 100 and line["questions"] == 3
+    assert line["elapsedSeconds"] >= 0 and line["meanCallSeconds"] > 0
