@@ -16,7 +16,7 @@ from .candidate_fitting import fit_candidate
 from .element_selection import select_elements
 from .embedded_cyclotron import Cyclotron
 from .flywheel import FittedClassifier, _normalized_text, _restore, development_assignment
-from .iteration_acceptance import accept_iteration, agreement_by_content
+from .iteration_acceptance import accept_iteration, agreement_by_content, refuse_when_a_group_lost
 from .iteration_transfer import iteration_record
 from .models import Item
 from .priming_context import decode_priming
@@ -146,13 +146,16 @@ async def _learn_site(
         engine.shared.bind_context({**{c: w.active.config for c, w in engine.wheels.items()}, output: config}, pools)
     candidate = await _fit(wheel, config, fit_pool)
     after = await _labels(wheel, candidate, scored, fit_pool, now)
-    acceptance = accept_iteration(evaluation, before, after, total_votes=len(votes))
+    agreement_by_content_groups = agreement_by_content(evaluation, before, after, task.input_field)
+    acceptance = refuse_when_a_group_lost(
+        accept_iteration(evaluation, before, after, total_votes=len(votes)), agreement_by_content_groups
+    )
     report[output] = {
         "acceptance": acceptance,
         "rubric": proposal["rubric"],
         "elements": proposal["tasks"],
         "elementVerdicts": element_selection.verdicts,
-        "agreementByContent": agreement_by_content(evaluation, before, after, task.input_field),
+        "agreementByContent": agreement_by_content_groups,
         "rationale": {
             "rubric": (rubric.get("proposal") or {}).get("rationale"),
             "elements": (elements.get("proposal") or {}).get("rationale"),

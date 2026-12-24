@@ -53,6 +53,7 @@ def accept_iteration(
 
 
 NEAR_EMPTY_TEXT_CHARACTERS = 300
+MINIMUM_COMPARED_VOTES_FOR_A_GROUP_RULE = 30
 
 
 def agreement_by_content(
@@ -76,3 +77,16 @@ def agreement_by_content(
             "significantlyWorse": row["incomingRight"] > row["candidateRight"] and row["p"] < SIGNIFICANCE,
         }
     return report
+
+
+def refuse_when_a_group_lost(acceptance: dict, by_content: Mapping[str, dict]) -> dict:
+    """An accepted iteration is refused when it is significantly worse on items with little text, or on the rest,
+    provided that group has enough compared votes to say so."""
+    lost = sorted(
+        name
+        for name, group in by_content.items()
+        if group["compared"] >= MINIMUM_COMPARED_VOTES_FOR_A_GROUP_RULE and group["significantlyWorse"]
+    )
+    if not acceptance["accepted"] or not lost:
+        return acceptance
+    return {**acceptance, "accepted": False, "groupsLost": lost}

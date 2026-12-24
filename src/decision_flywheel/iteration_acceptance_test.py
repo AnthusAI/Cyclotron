@@ -100,3 +100,14 @@ def test_agreement_is_reported_apart_for_items_with_little_text_so_a_gain_on_one
     assert report["nearEmpty"]["significantlyWorse"] is False
     assert report["fuller"]["incomingRight"] == 30 and report["fuller"]["significantlyWorse"] is True
     assert report["fuller"]["incomingAgreed"] == 30
+
+
+def test_an_accepted_iteration_is_refused_when_it_is_significantly_worse_on_a_group_with_enough_votes():
+    from .iteration_acceptance import refuse_when_a_group_lost
+
+    accepted = {"accepted": True}
+    lost = {"nearEmpty": {"compared": 40, "significantlyWorse": True}, "fuller": {"compared": 40, "significantlyWorse": False}}
+    assert refuse_when_a_group_lost(accepted, lost) == {"accepted": False, "groupsLost": ["nearEmpty"]}
+    few = {"nearEmpty": {"compared": 29, "significantlyWorse": True}, "fuller": {"compared": 40, "significantlyWorse": False}}
+    assert refuse_when_a_group_lost(accepted, few) == accepted
+    assert refuse_when_a_group_lost({"accepted": False}, lost) == {"accepted": False}
