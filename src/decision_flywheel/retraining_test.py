@@ -865,3 +865,24 @@ def test_the_policy_a_site_hands_in_becomes_proposed_elements_and_a_site_without
     assert (
         asyncio.run(policy_elements_for_due_outputs(None, ("alpha",), {"alpha": POLICY}, {}))[1]["alpha"]["status"] == "skipped"
     )
+
+
+def test_votes_on_near_empty_items_are_left_out_only_when_a_minimum_is_set():
+    from .embedded_cyclotron import ClassifierSpec, CyclotronDefinition
+    from .retraining import minimum_text_characters_from, without_near_empty_items
+    from .vote_examples import Vote
+
+    definition = CyclotronDefinition(
+        "shared", (ClassifierSpec("alpha", ("include", "exclude"), "Relevant?", positive_label="include"),)
+    )
+    votes = {
+        "alpha": (
+            Vote("alpha", "stub", {"text": "A title only"}, "include"),
+            Vote("alpha", "story", {"text": "A real story " * 40}, "exclude"),
+        )
+    }
+    assert without_near_empty_items(votes, definition, 0) == (votes, {})
+    kept, skipped = without_near_empty_items(votes, definition, 300)
+    assert [vote.item_id for vote in kept["alpha"]] == ["story"] and skipped == {"alpha": 1}
+    assert minimum_text_characters_from({}) == 0
+    assert minimum_text_characters_from({"CYCLOTRON_RETRAIN_MINIMUM_TEXT_CHARACTERS": "300"}) == 300
