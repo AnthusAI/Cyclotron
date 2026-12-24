@@ -394,6 +394,16 @@ async def policy_elements_for_due_outputs(root_cause, due, policies, live):
     return elements, record
 
 
+def rules_of(definition, rubrics, policies, live):
+    """What each site's rules say, for the language model that explains its errors: the question, rubric and policy."""
+    rules = {}
+    for spec in definition.classifiers:
+        rubric = live.get(spec.id, {}).get("config", {}).get("rubric") or rubrics.get(spec.id, "")
+        parts = [("Question", spec.task.instructions), ("Rubric", rubric), ("Policy", policies.get(spec.id, ""))]
+        rules[spec.id] = "\n\n".join(f"{name}: {text}" for name, text in parts if str(text).strip())
+    return rules
+
+
 def without_near_empty_items(votes, definition, minimum_text_characters):
     """The votes whose item holds at least the given amount of text, and how many each output lost.
 
@@ -530,6 +540,7 @@ def retrain(
                 {s.id: s for s in definition.classifiers},
                 definition.seed,
                 maximum_votes_per_output,
+                rules_of(definition, rubrics, policies_of(config), live),
             )
         policy_elements, policy_record = await policy_elements_for_due_outputs(root_cause, due, policies_of(config), live)
         plan = IterationPlan(

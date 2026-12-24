@@ -310,7 +310,10 @@ class OptimizerAgent:
             instructions += (
                 "\nroot_cause_topics summarizes, across all voted items, why the live decisions and the editors' votes "
                 "differ: its confusion matrix counts each kind of agreement and error, and each topic names a shared cause "
-                "with its count and example explanations. Address the largest error topics; do not chase single items."
+                "with its count and example explanations. Address the largest error topics; do not chase single items. "
+                "For each large topic whose cause is a fact about the story that the current questions do not detect, "
+                "propose one new yes/no question that detects that fact, named for it, and say which topic it answers "
+                "in the rationale. Do not propose a question for a topic the rubric or an existing question already covers."
             )
         phase = briefing.payload.get("current", {}).get("diagnosis_phase")
         if phase is not None:
