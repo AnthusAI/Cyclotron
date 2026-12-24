@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from uuid import uuid4
 
+from .bounded_answers import concurrency_from, widen_default_executor
 from .decision_kinds import WRITTEN, is_decision
 from .embedded_cyclotron import ClassifierSpec, CyclotronDefinition
 from .iteration_learning import IterationPlan, learn_iteration
@@ -462,6 +463,7 @@ def retrain(
     priming, parent, live = live_store(runtime, target.account_id, config)
 
     async def root_causes_then_learn():
+        widen_default_executor(asyncio.get_running_loop(), concurrency_from(os.environ))
         # One event loop for both: the provider's asynchronous client keeps connections bound to the loop that opened
         # them, and a second asyncio.run would find them closed.
         if root_cause is None:

@@ -77,3 +77,34 @@ def test_each_phase_announces_how_big_its_requests_are(capsys):
     assert announced[0]["examplesConfigured"] == 100
     assert 0 < announced[0]["examplesShown"] < 100
     assert announced[0]["requestBytes"] <= 65536
+
+
+def test_the_worker_threads_hold_as_many_calls_as_are_allowed_in_flight():
+    import threading
+    import time
+
+    from .bounded_answers import THREAD_HEADROOM, widen_default_executor
+
+    def peak_in_threads(widen):
+        active = peak = 0
+        lock = threading.Lock()
+
+        def call():
+            nonlocal active, peak
+            with lock:
+                active += 1
+                peak = max(peak, active)
+            time.sleep(0.05)
+            with lock:
+                active -= 1
+
+        async def run():
+            if widen:
+                widen_default_executor(asyncio.get_running_loop(), 40)
+            await asyncio.gather(*(asyncio.to_thread(call) for _ in range(80)))
+
+        asyncio.run(run())
+        return peak
+
+    assert peak_in_threads(True) >= 40
+    assert peak_in_threads(True) <= 40 + THREAD_HEADROOM
