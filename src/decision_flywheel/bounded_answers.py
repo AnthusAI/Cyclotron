@@ -9,11 +9,25 @@ import asyncio
 import json
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 CONCURRENCY = 12
 MAXIMUM_CONCURRENCY = 64
 CONCURRENCY_VARIABLE = "CYCLOTRON_DECISION_CONCURRENCY"
 PROGRESS_EVERY = 100
+
+
+THREAD_HEADROOM = 4
+
+
+def widen_default_executor(loop, concurrency):
+    """Give the loop's worker threads room for every call allowed in flight.
+
+    A provider call runs in a worker thread (``asyncio.to_thread``), and the default pool holds only the CPU count plus four:
+    five or six on a one-vCPU task. The rest of the allowed calls wait for a thread, and that wait counts against each call's
+    deadline, so a larger bound did nothing.
+    """
+    loop.set_default_executor(ThreadPoolExecutor(max_workers=concurrency + THREAD_HEADROOM, thread_name_prefix="decision-calls"))
 
 
 def concurrency_from(environment):

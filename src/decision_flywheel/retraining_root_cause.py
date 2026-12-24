@@ -135,7 +135,7 @@ def optimizer_view(report):
     }
 
 
-async def root_causes_for_due_outputs(root_cause, due, votes, state_votes, specs, seed):
+async def root_causes_for_due_outputs(root_cause, due, votes, state_votes, specs, seed, maximum_votes=None):
     """Each due output's topics for the prompt writer, and a record of what happened for every due output.
 
     The record says plainly when the step was skipped or failed and why, so it can never be skipped silently. Only the
@@ -144,7 +144,7 @@ async def root_causes_for_due_outputs(root_cause, due, votes, state_votes, specs
     found, record = {}, {}
     for output in due:
         spec = specs[output]
-        learnable = training_votes(votes.get(output, ()), spec.task, seed)
+        learnable = training_votes(votes.get(output, ()), spec.task, seed, maximum_votes)
         records = records_for_output(learnable, state_votes.get(output, {}), spec.positive_label, spec.input_field)
         if not records:
             record[output] = {"status": "skipped", "reason": "no voted item has a live decision on record"}

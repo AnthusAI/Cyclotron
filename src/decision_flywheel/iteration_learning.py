@@ -8,6 +8,7 @@ refitted, because a sibling's new elements change what it sees. Sibling votes ju
 
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 
 from .bounded_answers import answers_for
@@ -33,6 +34,7 @@ class IterationPlan:
     parent: str | None = None  # The id of the iteration the live store decides with, or None before the first.
     live: dict = field(default_factory=dict)  # Each output's live version as stored, so learning starts exactly there.
     root_causes: dict = field(default_factory=dict)  # Each due output's topics of why decisions and votes differ.
+    maximum_votes_per_output: int | None = None  # A ceiling on the votes one site's iteration uses; None uses them all.
 
 
 def _bind(engine, pools):
@@ -60,9 +62,18 @@ def _one_per_text(votes, task):
     return tuple(kept)
 
 
-def training_votes(votes, task, seed):
-    """The votes a site may learn from: one per text, without the evaluation votes that its new version is judged on."""
-    examples, _ = split_votes(_one_per_text(votes, task), seed)
+def usable_votes(votes, task, seed, maximum=None):
+    """The votes a site's iteration uses: one per text, and at most ``maximum`` of them, chosen from each item's identity alone."""
+    unique = _one_per_text(votes, task)
+    if maximum is None or len(unique) <= maximum:
+        return unique
+    ordered = sorted(unique, key=lambda vote: sha256(f"{seed}:vote-limit:{vote.item_id}".encode()).hexdigest())
+    return tuple(ordered[:maximum])
+
+
+def training_votes(votes, task, seed, maximum=None):
+    """The votes a site may learn from: those it uses, without the evaluation votes that its new version is judged on."""
+    examples, _ = split_votes(usable_votes(votes, task, seed, maximum), seed)
     return examples
 
 
@@ -79,7 +90,9 @@ async def _fit(wheel, config, pool):
     return candidate
 
 
-async def _learn_site(engine, pools, output, incoming, votes, seed, now, report, root_causes=None):
+async def _learn_site(
+    engine, pools, output, incoming, votes, seed, now, report, root_causes=None, maximum_votes=None, candidates=None
+):
     """One due site's whole iteration. Returns its votes if accepted, or None with the version left as it was.
 
     ``incoming`` is the live version, with its fitted classifier when it has one: that is what the new one must face.
@@ -89,7 +102,7 @@ async def _learn_site(engine, pools, output, incoming, votes, seed, now, report,
     # Earlier iterations stored these votes as examples. They come back out, or evaluation votes would be seen in
     # training; and one text voted twice under two identities counts once, since records must be disjoint by text.
     task = wheel.initial.task
-    votes = _one_per_text(votes, task)
+    votes = usable_votes(votes, task, seed, maximum_votes)
     voted_texts = {_normalized_text(Item(vote.item_id, dict(vote.values)), task) for vote in votes}
     voted_ids = {vote.item_id for vote in votes}
     base = tuple(row for row in primed if row.item.id not in voted_ids and _normalized_text(row.item, task) not in voted_texts)
@@ -139,6 +152,8 @@ async def _learn_site(engine, pools, output, incoming, votes, seed, now, report,
         "votes": len(votes),
         "examples": len(fit_pool),
     }
+    if candidates is not None:
+        candidates[output] = {"config": config, "pool": fit_pool, "evaluation": evaluation, "before": before, "votes": len(votes)}
     if not acceptance["accepted"]:
         pools[output] = primed
         wheel._activate(FittedClassifier(incoming.config, training_evidence=incoming.training_evidence))
@@ -152,6 +167,32 @@ async def _learn_site(engine, pools, output, incoming, votes, seed, now, report,
     report[output]["fittedClassifier"] = final.head is not None
     wheel._activate(final)
     return labeled_examples(votes)
+
+
+async def _recheck_earlier_outputs(engine, pools, adopted, candidates, now, report):
+    """Outputs adopted before the last one were judged without it. Judge each again, with the later versions in the request.
+
+    Outputs share one decision request, so a later output's new rubric, questions and examples change what an earlier one
+    is asked. The earlier output's candidate is fitted again in that request and must still not be significantly worse than
+    the version it replaces on its own evaluation votes.
+    """
+    worse = {}
+    for output in list(adopted)[:-1]:
+        info, wheel = candidates[output], engine.wheels[output]
+        final_pool = pools[output]
+        pools[output] = info["pool"]
+        engine.shared.bind_context({**{c: w.active.config for c, w in engine.wheels.items()}, output: info["config"]}, pools)
+        try:
+            again = await _fit(wheel, info["config"], info["pool"])
+            after = await _labels(wheel, again, labeled_examples(info["evaluation"]), info["pool"], now)
+        finally:
+            pools[output] = final_pool
+            _bind(engine, pools)
+        verdict = accept_iteration(info["evaluation"], info["before"], after, total_votes=0)
+        report[output]["jointCheck"] = verdict
+        if not verdict["accepted"]:
+            worse[output] = verdict
+    return worse
 
 
 async def _refit_stale(engine, pools, fitted):
@@ -188,9 +229,13 @@ async def learn_iteration(plan: IterationPlan, model, optimizer, directory, maxi
             base = {cid: wheel.active.fingerprint for cid, wheel in engine.wheels.items()}
             fitted = {cid for cid, version in incoming.items() if version.head}
             _bind(engine, pools)
-            before = {}
+            before, sibling_votes, candidates = {}, {}, {}
             for output, votes in plan.votes.items():
                 if output not in plan.due and votes:
+                    votes = usable_votes(
+                        votes, engine.wheels[output].initial.task, plan.definition.seed, plan.maximum_votes_per_output
+                    )
+                    sibling_votes[output] = votes
                     before[output] = await _labels(
                         engine.wheels[output], incoming[output], labeled_examples(votes), pools[output], now
                     )
@@ -205,16 +250,25 @@ async def learn_iteration(plan: IterationPlan, model, optimizer, directory, maxi
                     now,
                     report,
                     plan.root_causes.get(output),
+                    plan.maximum_votes_per_output,
+                    candidates,
                 )
                 if rows is not None:
                     adopted[output] = rows
             if not adopted:
                 return {"record": None, "report": report}
+            worse_together = await _recheck_earlier_outputs(engine, pools, adopted, candidates, now, report)
+            if worse_together:
+                return {
+                    "record": None,
+                    "report": report,
+                    "reason": f"significantly worse once the other new versions are live for {sorted(worse_together)}",
+                }
             await _refit_stale(engine, pools, fitted | set(adopted))
             _bind(engine, pools)
             for output, labels in before.items():
                 wheel = engine.wheels[output]
-                votes = plan.votes[output]
+                votes = sibling_votes[output]
                 after = await _labels(wheel, wheel.active, labeled_examples(votes), pools[output], now)
                 siblings[output] = accept_iteration(votes, labels, after, total_votes=0)
             harmed = sorted(output for output, row in siblings.items() if not row["accepted"])

@@ -182,3 +182,46 @@ def test_a_fitted_incoming_version_is_scored_with_its_classifier_not_its_raw_ans
     )
     assert second["record"]["parent"] == "first"
     assert current["one"]["head"]["refitted_cyclotron_fingerprint"] in {h.refitted_cyclotron_fingerprint for h in predicted}
+
+
+def test_a_ceiling_on_votes_keeps_the_same_ones_every_time_and_leaves_smaller_sets_alone():
+    from .iteration_learning import usable_votes
+
+    task = definition().classifiers[0].task
+    rows = votes(300)
+    first = usable_votes(rows, task, "seed", 100)
+    assert len(first) == 100 and first == usable_votes(rows, task, "seed", 100)
+    assert usable_votes(rows, task, "seed", 500) == usable_votes(rows, task, "seed")
+    assert {vote.item_id for vote in first} != {vote.item_id for vote in usable_votes(rows, task, "other", 100)}
+
+
+def test_a_ceiling_on_votes_shrinks_what_a_site_learns_from(tmp_path):
+    result = asyncio.run(
+        learn_iteration(
+            plan(votes={"one": votes(120), "two": ()}, maximum_votes_per_output=40), Model(), OptimizerAgent(Luna()), tmp_path
+        )
+    )
+    assert result["report"]["one"]["votes"] == 40
+
+
+def test_when_two_outputs_are_adopted_the_first_is_judged_again_with_the_second_in_the_request(tmp_path):
+    both = {"one": votes(24), "two": votes(24, "two")}
+    result = asyncio.run(learn_iteration(plan(votes=both, due=("one", "two")), Model(), OptimizerAgent(Luna()), tmp_path))
+    assert result["record"] is not None
+    assert "jointCheck" in result["report"]["one"] and "jointCheck" not in result["report"]["two"]
+
+
+def test_an_earlier_output_that_is_worse_with_the_later_one_live_refuses_the_whole_iteration(tmp_path, monkeypatch):
+    from . import iteration_learning
+
+    real = iteration_learning.accept_iteration
+
+    def refuse_joint_checks(votes, incoming, candidate, *, total_votes):
+        verdict = real(votes, incoming, candidate, total_votes=total_votes)
+        return {**verdict, "accepted": False} if total_votes == 0 else verdict
+
+    monkeypatch.setattr(iteration_learning, "accept_iteration", refuse_joint_checks)
+    both = {"one": votes(24), "two": votes(24, "two")}
+    result = asyncio.run(learn_iteration(plan(votes=both, due=("one", "two")), Model(), OptimizerAgent(Luna()), tmp_path))
+    assert result["record"] is None
+    assert "one" in result["reason"] and "two" not in result["reason"]
