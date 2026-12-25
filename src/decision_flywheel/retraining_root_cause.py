@@ -87,7 +87,7 @@ class OpenAIRootCause:
         rules = f"The site's rules:\n{self.rules}\n\n" if self.rules else ""
         prompt = (
             f"{rules}Quadrant: {quadrant}\nClassifier said relevant: {record.predicted_probability >= self.settings.cutoff}\n"
-            f"Editor said relevant: {record.human_label}\nEditor's reason: {record.human_explanation}\n\nStory:\n{record.text}"
+            f"Reviewer said relevant: {record.human_label}\nReviewer's reason: {record.human_explanation}\n\nItem:\n{record.text}"
         )
         messages = [{"role": "system", "content": EXPLANATION_SYSTEM}, {"role": "user", "content": prompt}]
         return _content(self._noted(await self.transport.acomplete(messages)), "explanation")
