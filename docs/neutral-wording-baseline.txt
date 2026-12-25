@@ -1,0 +1,30 @@
+# Engine strings that still use a retired news word. Fix one, delete its line. Never add a line.
+# Format: module<TAB>string with whitespace collapsed.
+classifier_criteria.py	(DRAFT criteria, awaiting editor approval)
+classifier_criteria.py	criteria provenance needs a doctrine summary and at least one source
+classifier_criteria.py	doctrine summary
+classifier_report.py	no retraining has been due yet; each site retrains when its votes are worth it
+classifier_report.py	this site retrains in the cloud when its votes are worth it
+cli.py	The lab's approval pages are on another site; refusing to sign in.
+cli.py	The lab's enrollment endpoint is on another site; refusing to sign in.
+cloud_entry.py	live cloud execution requires reviewed publication targets
+command_recovery.py	retry-failed, release-engine: the publication run
+diagnosis.py	errors among revealed training stories
+diagnosis.py	stories were scored (
+diagnosis.py	too few stories of one class to cross-validate
+diagnosis.py	unique story ids
+hosted_command_worker.py	publication worker composition is unavailable
+hosted_runtime.py	configured publication runs require their scoped prediction path; feedback is not activated
+hypothesis_ledger.py	evaluated stories)
+hypothesis_ledger.py	stories the other gets wrong
+iteration_acceptance.py	votes count per site: compare one output's votes at a time
+optimizer_agent.py	target: operator_requests.target.stories lists revealed past items the tried ideas keep getting wrong, with the true label and the human explanation, grouped by error direction. Write a rubric that fixes these named failure patterns without breaking what already works (the incumbent's other behavior).
+policy_elements.py	You turn a publication's written policy into decision elements for a classifier. An element is one yes/no question about a story that a reader could answer from the story alone, such as whether it is a launch announcement. Never ask for the final decision, and never use the words relevant, should, include or exclude. For every element give: name (lowercase words joined by hyphens), instructions (the question, ending with a question mark), quote (one sentence copied exactly from the policy that the element comes from) and leans (include, exclude or unsure: which way a yes answer is expected to push the decision). Propose an element for every rule the policy states, and only for rules the policy states. Reply with one JSON object: {"elements": [{"name": "...", "instructions": "...", "quote": "...", "leans": "..."}]}.
+proposal_operators.py	no revealed training story is wrong for every tried idea or for the incumbent yet
+retrain_trigger.py	votes count per site: judge one output's votes at a time
+retraining_root_cause.py	Reply with one JSON object {"cause": "..."}: in two sentences, the root cause shared by these classifier errors. Say which of the site's rules was missed or misapplied, or that no rule covers it, and name the fact about the item that a new yes/no question could detect.
+retraining_root_cause.py	The site's rules:
+shadow_evaluation.py	forward stories it fixed
+shadow_evaluation.py	stories it fixed
+shadow_evaluation.py	stories)
+vote_examples.py	votes count per site: split one output's votes at a time
