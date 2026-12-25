@@ -331,7 +331,7 @@
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-682849160744-us-east-1",
-          "S3Key": "cyclotron-console/backend/d05e201dad297f291373d81703b91ec777943de3dbddf0809a14be0cc9125a47"
+          "S3Key": "cyclotron-console/backend/c5fbd6d9b56f0b53197aca15401609fdc0006a2a5bb1de28b896318dca709222"
         },
         "Environment": {
           "Variables": {
@@ -1066,7 +1066,7 @@
       "Properties": {
         "Description": "Every 15 minutes, look at each standing run's new votes and start retraining when they are worth it",
         "ScheduleExpression": "rate(15 minutes)",
-        "State": "ENABLED",
+        "State": "DISABLED",
         "Targets": [
           {
             "Arn": {
@@ -1248,7 +1248,7 @@
               },
               {
                 "Name": "CYCLOTRON_PACKAGE_KEY",
-                "Value": "cyclotron-console/backend/d05e201dad297f291373d81703b91ec777943de3dbddf0809a14be0cc9125a47"
+                "Value": "cyclotron-console/backend/c5fbd6d9b56f0b53197aca15401609fdc0006a2a5bb1de28b896318dca709222"
               },
               {
                 "Name": "CYCLOTRON_RETRAIN_ROLE_ARN",
@@ -1273,6 +1273,42 @@
                 "Value": {
                   "Ref": "OpenAIServiceAccountId"
                 }
+              },
+              {
+                "Name": "CYCLOTRON_DECISION_CONCURRENCY",
+                "Value": "24"
+              },
+              {
+                "Name": "CYCLOTRON_RETRAIN_MAXIMUM_DOLLARS",
+                "Value": "10"
+              },
+              {
+                "Name": "CYCLOTRON_RETRAIN_MAXIMUM_VOTES_PER_OUTPUT",
+                "Value": "1000"
+              },
+              {
+                "Name": "CYCLOTRON_RETRAIN_MINIMUM_HOURS_BETWEEN",
+                "Value": "24"
+              },
+              {
+                "Name": "CYCLOTRON_RETRAIN_MINIMUM_NEW_DISAGREEMENTS",
+                "Value": "10"
+              },
+              {
+                "Name": "CYCLOTRON_RETRAIN_RUN_SECONDS",
+                "Value": "5400"
+              },
+              {
+                "Name": "CYCLOTRON_RETRAIN_MAXIMUM_FLIP_RATE",
+                "Value": "0.35"
+              },
+              {
+                "Name": "CYCLOTRON_RETRAIN_MAXIMUM_LABEL_SHARE_SHIFT",
+                "Value": "0.15"
+              },
+              {
+                "Name": "CYCLOTRON_RETRAIN_UNVOTED_SAMPLE",
+                "Value": "300"
               }
             ],
             "Essential": true,
@@ -1354,6 +1390,9 @@
                     },
                     {
                       "Fn::Sub": "arn:${AWS::Partition}:s3:::${BooksBucket}/*/console/records/*"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:s3:::${BooksBucket}/retraining-progress/*"
                     }
                   ]
                 },
@@ -1485,7 +1524,7 @@
         ],
         "Code": {
           "S3Bucket": "cdk-hnb659fds-assets-682849160744-us-east-1",
-          "S3Key": "cyclotron-console/backend/d05e201dad297f291373d81703b91ec777943de3dbddf0809a14be0cc9125a47"
+          "S3Key": "cyclotron-console/backend/c5fbd6d9b56f0b53197aca15401609fdc0006a2a5bb1de28b896318dca709222"
         },
         "Environment": {
           "Variables": {
