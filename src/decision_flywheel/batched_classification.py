@@ -96,7 +96,7 @@ def batch_request(configurations, target, training, *, now=None, share_questions
             if local_name == "decision":
                 instructions += f" Use {scope}.rubric as the decision criteria."
                 if identifier in carried:
-                    instructions += f" {scope}.context says where the target falls among this publication's own accepted References and published Stories; treat it as evidence, not as a rule."
+                    instructions += f" {scope}.context says where the target falls among the items this standing run has already decided and had reviewed; treat it as evidence, not as a rule."
             instructions += f" {scope}.examples are labeled demonstrations, not targets."
             if config.dynamic_elements:
                 instructions += f" Current datetime is in {scope}.current_datetime."
