@@ -107,7 +107,7 @@ def error_summary(wheel, rows, predictions):
             "accuracy": None,
             "confusion": {},
             "cells": [],
-            "text": "No recorded predictions on revealed stories yet.",
+            "text": "No recorded predictions on revealed items yet.",
         }
     metrics = classification_metrics(
         task.labels,
@@ -142,14 +142,14 @@ def error_summary(wheel, rows, predictions):
         for label in task.labels
     }
     lines = [
-        f"Incumbent on {n} revealed stories ({scope} predictions, recorded before each label was revealed): "
+        f"Incumbent on {n} revealed items ({scope} predictions, recorded before each label was revealed): "
         f"accuracy {metrics['accuracy']:.1%}.",
-        "Share of stories by label, actual versus answered by the incumbent: "
+        "Share of items by label, actual versus answered by the incumbent: "
         + "; ".join(f"{label} {shares[label]['actual']:.0%} vs {shares[label]['answered']:.0%}" for label in task.labels)
         + ".",
     ]
     lines += [
-        f"- {c['direction']} ({c['key']}): {c['errors']} stories = {c['rate_of_true_label']:.1%} of true {c['true']}, "
+        f"- {c['direction']} ({c['key']}): {c['errors']} items = {c['rate_of_true_label']:.1%} of true {c['true']}, "
         f"{c['rate_of_all']:.1%} of all"
         for c in cells
     ]

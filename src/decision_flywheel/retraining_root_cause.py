@@ -16,14 +16,14 @@ CHAT_OUTPUT_DOLLARS_PER_MILLION = 0.50
 EMBEDDING_DOLLARS_PER_MILLION = 0.02
 
 EXPLANATION_SYSTEM = (
-    "A classifier's decision about a story was compared with an editor's vote. In two sentences, say why the decision "
-    "and the vote agree or differ, naming the features of the story involved. "
+    "A classifier's decision about an item was compared with a reviewer's vote. In two sentences, say why the decision "
+    "and the vote agree or differ, naming the features of the item involved. "
     'Reply with one JSON object: {"explanation": "..."}.'
 )
 LABEL_SYSTEM = 'Reply with one JSON object {"label": "..."}: a 3 to 6 word label for the common theme of these explanations.'
 CAUSE_SYSTEM = (
     'Reply with one JSON object {"cause": "..."}: in two sentences, the root cause shared by these classifier errors. '
-    "Say which of the site's rules was missed or misapplied, or that no rule covers it, and name the fact about the story "
+    "Say which of the site's rules was missed or misapplied, or that no rule covers it, and name the fact about the item "
     "that a new yes/no question could detect."
 )
 
@@ -87,7 +87,7 @@ class OpenAIRootCause:
         rules = f"The site's rules:\n{self.rules}\n\n" if self.rules else ""
         prompt = (
             f"{rules}Quadrant: {quadrant}\nClassifier said relevant: {record.predicted_probability >= self.settings.cutoff}\n"
-            f"Editor said relevant: {record.human_label}\nEditor's reason: {record.human_explanation}\n\nStory:\n{record.text}"
+            f"Reviewer said relevant: {record.human_label}\nReviewer's reason: {record.human_explanation}\n\nItem:\n{record.text}"
         )
         messages = [{"role": "system", "content": EXPLANATION_SYSTEM}, {"role": "user", "content": prompt}]
         return _content(self._noted(await self.transport.acomplete(messages)), "explanation")

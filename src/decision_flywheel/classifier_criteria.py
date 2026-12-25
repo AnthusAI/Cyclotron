@@ -1,7 +1,7 @@
-"""Classifier criteria as versioned source: question, labels, doctrine source and editor approval.
+"""Classifier criteria as versioned source: question, labels, guidance source and reviewer approval.
 
 A criteria file is the reviewed source of one classifier's question. Applying it saves a new
-classifier revision whose config carries a ``criteria`` provenance block (doctrine source and
+classifier revision whose config carries a ``criteria`` provenance block (guidance source and
 approval), so every revision of the question can be audited from the catalog alone. Only approved
 criteria are ever applied; a pending file is reported and held.
 """
