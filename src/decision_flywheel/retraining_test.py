@@ -943,6 +943,229 @@ def test_a_retrain_that_keeps_its_progress_lets_the_next_one_skip_every_call_the
     assert first_model.calls > 0 and second_model.calls == 0
 
 
+def test_a_report_only_retrain_saves_the_result_and_the_candidate_and_adopts_nothing(identity, monkeypatch, tmp_path):
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    ecs = Ecs()
+    check_run(worker, target, ecs, SETTINGS)
+    monkeypatch.undo()
+    live_before = RetrainingState(worker, account, target.run_id).read().value["current"]
+    summary = retrain(
+        worker,
+        target,
+        model=SameProvider(),
+        optimizer=OptimizerAgent(Luna()),
+        principal=ROLE,
+        directory=tmp_path,
+        report_only=True,
+    )
+    assert summary["report"]["alpha"]["acceptance"]["accepted"]
+    value = RetrainingState(worker, account, target.run_id).read().value
+    assert value["pending"] is None
+    assert value["current"] == live_before
+    row = value["history"][-1]
+    assert row["adoption"] == "report-only" and row["candidate"]["digest"] and row["at"]
+    assert row["candidate"]["length"] > 0
+    asyncio.run(worker.worker().sweep())
+    assert check_run(worker, target, ecs, SETTINGS)["due"] == []
+
+
+def test_report_only_is_a_setting_that_is_off_unless_named():
+    from decision_flywheel.retraining_limits import report_only_from
+
+    assert not report_only_from({})
+    assert not report_only_from({"CYCLOTRON_RETRAIN_REPORT_ONLY": "no"})
+    assert report_only_from({"CYCLOTRON_RETRAIN_REPORT_ONLY": " True "})
+
+
+def test_a_run_that_adopted_nothing_still_carries_the_time_it_ended(identity, monkeypatch, tmp_path):
+    import decision_flywheel.retraining as retraining_module
+
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+
+    async def learned_nothing(*arguments, **keywords):
+        return {"record": None, "report": {}, "reason": "no candidate beat the live version"}
+
+    monkeypatch.setattr(retraining_module, "learn_iteration", learned_nothing)
+    retrain(worker, target, model=SameProvider(), optimizer=OptimizerAgent(Luna()), principal=ROLE, directory=tmp_path)
+    row = RetrainingState(worker, account, target.run_id).read().value["history"][-1]
+    assert row["adoption"] == "not-accepted" and row["at"]
+
+
+def test_an_adopted_iteration_can_be_put_back_with_no_model_call_and_put_forward_again(identity, monkeypatch, tmp_path):
+    from decision_flywheel.retraining import live_store
+    from decision_flywheel.retraining_revert import revert_current_iteration
+
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    ecs = Ecs()
+    check_run(worker, target, ecs, SETTINGS)
+    monkeypatch.undo()
+    run_config = store.run(target.run_id)["config"]
+    priming_before, _, versions_before = live_store(worker, account, run_config)
+    retrain(worker, target, model=SameProvider(), optimizer=OptimizerAgent(Luna()), principal=ROLE, directory=tmp_path)
+    asyncio.run(worker.worker().sweep())
+    check_run(worker, target, ecs, SETTINGS)
+    state = RetrainingState(worker, account, target.run_id)
+    adopted_iteration = state.read().value["current"]
+    priming_adopted, _, versions_adopted = live_store(worker, account, run_config)
+    assert versions_adopted != versions_before
+
+    calls = len(model.calls)
+    reverted = revert_current_iteration(worker, target, principal=ROLE)
+    assert reverted["revertedIteration"] == adopted_iteration["id"] and reverted["outputs"] == ["alpha"]
+    asyncio.run(worker.worker().sweep())
+    check_run(worker, target, ecs, SETTINGS)
+    priming_reverted, _, versions_reverted = live_store(worker, account, run_config)
+    from decision_flywheel.hosted_publications import read_iteration
+
+    replaced = read_iteration(worker, account, adopted_iteration)["previous"]
+    assert versions_before == {}
+    assert versions_reverted["alpha"] == replaced["alpha"]
+    assert versions_reverted["alpha"]["head"] is None
+    assert versions_reverted != versions_adopted
+    assert {cid: rows for cid, rows in priming_reverted.items() if rows} == priming_before
+    assert state.read().value["current"]["id"] == reverted["id"]
+    assert state.read().value["history"][-1]["adoption"] == "completed"
+    assert len(model.calls) == calls
+
+    forward = revert_current_iteration(worker, target, principal=ROLE)
+    asyncio.run(worker.worker().sweep())
+    check_run(worker, target, ecs, SETTINGS)
+    priming_again, _, versions_again = live_store(worker, account, run_config)
+    assert versions_again == versions_adopted
+    assert priming_again == priming_adopted
+    assert forward["revertedIteration"] == reverted["id"]
+    assert len(model.calls) == calls
+
+
+def test_a_revert_refuses_before_anything_is_adopted_and_while_an_adoption_waits(identity, monkeypatch, tmp_path):
+    import pytest
+
+    from decision_flywheel.retraining_revert import AdoptionStillWaiting, NothingAdopted, revert_current_iteration
+
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+    with pytest.raises(NothingAdopted):
+        revert_current_iteration(worker, target, principal=ROLE)
+    retrain(worker, target, model=SameProvider(), optimizer=OptimizerAgent(Luna()), principal=ROLE, directory=tmp_path)
+    with pytest.raises(AdoptionStillWaiting):
+        revert_current_iteration(worker, target, principal=ROLE)
+
+
+def test_a_revert_names_only_outputs_the_iteration_changed():
+    import pytest
+
+    from decision_flywheel.iteration_transfer import NothingToPutBack, reverting_record
+
+    adopted = {
+        "id": "one",
+        "versions": {"alpha": {"classifier": {"v": 2}}},
+        "examples": {"alpha": ["new pool"]},
+        "previous": {"alpha": {"v": 1}},
+        "previousExamples": {"alpha": ["old pool"]},
+    }
+    record = reverting_record(adopted, identity="two", outputs=["alpha"])
+    assert record["parent"] == "one" and record["versions"]["alpha"]["classifier"] == {"v": 1}
+    assert record["examples"] == {"alpha": ["old pool"]} and record["previous"] == {"alpha": {"v": 2}}
+    with pytest.raises(NothingToPutBack):
+        reverting_record(adopted, identity="three", outputs=["beta"])
+    with pytest.raises(NothingToPutBack):
+        reverting_record({"id": "old", "versions": {}}, identity="four")
+
+
+def test_a_task_started_to_revert_does_not_learn(monkeypatch):
+    from decision_flywheel.retraining_revert import revert_requested, reverting_outputs_from
+
+    assert not revert_requested({})
+    assert revert_requested({"CYCLOTRON_RETRAIN_ACTION": " revert "})
+    assert reverting_outputs_from({"CYCLOTRON_RETRAIN_REVERT_OUTPUTS": "alpha, beta,"}) == ["alpha", "beta"]
+    assert reverting_outputs_from({}) is None
+
+
+def unvoted_items_decided(identity_fixture, worker, sent, wrapped, config, account, count):
+    async def go():
+        async with client(wrapped, config, account) as http:
+            for n in range(1000, 1000 + count):
+                await decide(http, worker, sent, {"id": f"hn-{n}", "values": {"text": f"unvoted story {n}"}})
+
+    asyncio.run(go())
+
+
+def test_a_retrain_decides_recent_unvoted_items_with_both_versions_and_reports_how_far_the_answers_moved(
+    identity, monkeypatch, tmp_path
+):
+    from decision_flywheel.unvoted_guard import UnvotedGuard
+
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    unvoted_items_decided(identity, worker, sent, wrapped, config, account, 12)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+    summary = retrain(
+        worker,
+        target,
+        model=SameProvider(),
+        optimizer=OptimizerAgent(Luna()),
+        principal=ROLE,
+        directory=tmp_path,
+        unvoted_guard=UnvotedGuard(sample_size=8),
+    )
+    measured = summary["unvoted"]["alpha"]
+    assert measured["sampled"] == 8 and measured["accepted"]
+    assert 0 <= measured["flipRate"] <= 1
+    assert set(measured["labelShare"]) <= {"include", "exclude"}
+    assert summary["estimate"]["requests"] > 0
+
+
+def test_a_new_version_that_moves_unvoted_answers_too_far_is_refused_and_nothing_is_queued(identity, monkeypatch, tmp_path):
+    from decision_flywheel.unvoted_guard import UnvotedGuard
+
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    unvoted_items_decided(identity, worker, sent, wrapped, config, account, 12)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+    summary = retrain(
+        worker,
+        target,
+        model=SameProvider(),
+        optimizer=OptimizerAgent(Luna()),
+        principal=ROLE,
+        directory=tmp_path,
+        unvoted_guard=UnvotedGuard(sample_size=8, maximum_flip_rate=-1.0),
+    )
+    value = RetrainingState(worker, account, target.run_id).read().value
+    assert summary["unvoted"]["alpha"]["accepted"] is False and "changed" in summary["unvoted"]["alpha"]["reasons"][0]
+    assert value["pending"] is None and value["history"][-1]["adoption"] == "not-accepted"
+    assert "nobody voted on" in summary["reason"]
+
+
+def test_the_unvoted_sample_skips_voted_items_and_repeats_for_the_same_seed():
+    from decision_flywheel.unvoted_guard import UnvotedGuard, choose_unvoted_items, compare_unvoted, unvoted_guard_from
+
+    rows = [{"id": f"i{n}", "values": {"text": str(n)}} for n in range(50)]
+    first = choose_unvoted_items(rows, {"i3", "i4"}, 10, "seed")
+    assert first == choose_unvoted_items(rows, {"i3", "i4"}, 10, "seed")
+    assert len(first) == 10 and not {"i3", "i4"} & {item.id for item in first}
+    assert {item.id for item in choose_unvoted_items(rows, set(), 5, "seed", recent=5)} <= {f"i{n}" for n in range(45, 50)}
+    assert unvoted_guard_from({}) == UnvotedGuard()
+    guard = unvoted_guard_from(
+        {
+            "CYCLOTRON_RETRAIN_UNVOTED_SAMPLE": "300",
+            "CYCLOTRON_RETRAIN_MAXIMUM_LABEL_SHARE_SHIFT": "0.15",
+            "CYCLOTRON_RETRAIN_MAXIMUM_FLIP_RATE": "0.35",
+        }
+    )
+    assert guard == UnvotedGuard(300, 0.15, 0.35)
+    before = {f"i{n}": "exclude" for n in range(10)}
+    after = {**before, "i0": "include", "i1": "include", "i2": "include"}
+    verdict = compare_unvoted(before, after, UnvotedGuard(300, 0.35, 0.35))
+    assert verdict["flipped"] == 3 and verdict["flipRate"] == 0.3 and verdict["accepted"]
+    assert verdict["labelShare"]["include"] == {"before": 0.0, "after": 0.3}
+    wider = compare_unvoted(before, {**after, "i3": "include", "i4": "include"}, UnvotedGuard(300, 0.35, 0.35))
+    assert not wider["accepted"] and len(wider["reasons"]) == 2
+
+
 def test_a_retrain_reads_a_voted_items_newest_text_while_the_vote_stays_on_its_revision():
     from .retraining import full_votes
 

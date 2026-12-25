@@ -37,10 +37,12 @@ from .retraining_limits import (
     minimum_hours_between_from,
     minimum_new_disagreements_from,
     refuse_when_over_the_cap,
+    report_only_from,
     run_seconds_from,
 )
 from .retraining_root_cause import root_causes_for_due_outputs
 from .storage_errors import StorageConflict
+from .unvoted_guard import choose_unvoted_items, unvoted_guard_from
 from .vote_examples import Vote
 
 CHECK_EVENT = "retraining-check"
@@ -480,6 +482,14 @@ def _values(store, list_id, item_id, revision):
     return values.get("values", values), False
 
 
+def unvoted_items_for(store, config, votes, definition, guard):
+    """The recent items nobody voted on that both versions decide, or none when the guard is off."""
+    if guard is None or not guard.sample_size:
+        return ()
+    voted = {vote.item_id for rows in votes.values() for vote in rows}
+    return choose_unvoted_items(store.snapshot_items(config["item_list_id"]), voted, guard.sample_size, definition.seed)
+
+
 def learned_summary(result, votes):
     return {
         output: {
@@ -535,6 +545,8 @@ def retrain(
     minimum_text_characters=0,
     maximum_dollars=None,
     progress_keeper=None,
+    unvoted_guard=None,
+    report_only=False,
 ):
     """One task's whole job. Writes the result to the state, including when nothing was accepted."""
     store = runtime.console(target.account_id)
@@ -554,7 +566,8 @@ def retrain(
     )
     if near_empty_votes_skipped:
         due = tuple(output for output in due if votes.get(output))
-    cost_estimate = estimate_decision_cost(due, votes, maximum_votes_per_output)
+    unvoted = unvoted_items_for(store, config, votes, definition, unvoted_guard)
+    cost_estimate = estimate_decision_cost(due, votes, maximum_votes_per_output, len(unvoted))
     print(
         json.dumps({"event": "retraining_estimate", "due": list(due), **cost_estimate, "maximumDollars": maximum_dollars}),
         flush=True,
@@ -593,6 +606,8 @@ def retrain(
             root_causes=root_causes,
             policy_elements=policy_elements,
             maximum_votes_per_output=maximum_votes_per_output,
+            unvoted=unvoted,
+            unvoted_guard=unvoted_guard,
         )
         result = await learn_iteration(
             plan,
@@ -611,6 +626,7 @@ def retrain(
         "due": list(due),
         "report": result["report"],
         "siblings": result.get("siblings", {}),
+        "unvoted": result.get("unvoted", {}),
         "reason": result.get("reason"),
         "calls": {"decision": getattr(model, "requests", None), "optimizer": getattr(transport, "calls", None)},
         "rootCauses": root_cause_record,
@@ -634,13 +650,25 @@ def retrain(
 
         def refused(value):
             value["started"], value["failures"] = None, 0
-            value["history"].append({**summary, "adoption": "not-accepted"})
+            value["history"].append({**summary, "adoption": "not-accepted", "at": datetime.now(timezone.utc).isoformat()})
             for output in due:  # What was just judged waits for new evidence before it is judged again.
                 value["seen"][output] = {vote.item_id: vote.label for vote in votes[output]}
 
         state.change(refused)
         return summary
     iteration = store_iteration(runtime, target, result["record"])
+    if report_only:
+
+        def reported(value):
+            value["started"], value["failures"] = None, 0
+            value["history"].append(
+                {**summary, "adoption": "report-only", "candidate": iteration, "at": datetime.now(timezone.utc).isoformat()}
+            )
+            for output in due:
+                value["seen"][output] = {vote.item_id: vote.label for vote in votes[output]}
+
+        state.change(reported)
+        return summary
     state.change(
         lambda value: value.update(
             started=None,
@@ -805,6 +833,11 @@ def main():
     host = runtime()
     account, run = os.environ["CYCLOTRON_RETRAIN_ACCOUNT"], os.environ["CYCLOTRON_RETRAIN_RUN"]
     target = next(t for t in configured_targets(host) if t.account_id == account and t.run_id == run)
+    from .retraining_revert import main_revert, revert_requested
+
+    if revert_requested():
+        main_revert(host, target)
+        return
     config = host.console(account).run(run)["config"]
     model, _ = host.model_factory(config)
     from botocore.session import get_session
@@ -839,6 +872,8 @@ def main():
                 maximum_votes_per_output=maximum_votes_from(os.environ),
                 minimum_text_characters=minimum_text_characters_from(os.environ),
                 maximum_dollars=maximum_dollars_from(os.environ),
+                unvoted_guard=unvoted_guard_from(os.environ),
+                report_only=report_only_from(os.environ),
                 progress_keeper=keeper,
             )
 

@@ -14,15 +14,17 @@ class EstimatedCostOverTheCap(RuntimeError):
     pass
 
 
-def estimate_decision_cost(due, votes_per_output, maximum_votes_per_output=None):
+def estimate_decision_cost(due, votes_per_output, maximum_votes_per_output=None, unvoted_items=0):
     """The most the decision requests of one retrain can cost, from vote counts and the largest request size.
 
     A due output's votes are answered about five times over (scoring the live version, the optimizer's trials, the
-    fits, scoring the candidate), a sibling's twice. Every request is taken at its largest, so this is a ceiling."""
+    fits, scoring the candidate), a sibling's twice. Each unvoted item is decided twice for every output (the live version
+    and the new one). Every request is taken at its largest, so this is a ceiling."""
     requests = 0
     for output, votes in votes_per_output.items():
         used = len(votes) if maximum_votes_per_output is None else min(len(votes), maximum_votes_per_output)
         requests += used * (REQUESTS_PER_VOTE_FOR_A_DUE_OUTPUT if output in due else REQUESTS_PER_VOTE_FOR_A_SIBLING)
+    requests += unvoted_items * len(votes_per_output) * 2
     tokens_per_request = DECISION_REQUEST_BYTES // BYTES_PER_TOKEN
     return {
         "requests": requests,
@@ -60,6 +62,11 @@ def run_seconds_from(environment, default):
 def maximum_dollars_from(environment):
     """``CYCLOTRON_RETRAIN_MAXIMUM_DOLLARS``: the estimated decision cost above which a task refuses to start; None for no cap."""
     return _number(environment, "CYCLOTRON_RETRAIN_MAXIMUM_DOLLARS", float, None)
+
+
+def report_only_from(environment):
+    """``CYCLOTRON_RETRAIN_REPORT_ONLY``: when true, a task learns, saves the full result and the candidate, and adopts nothing."""
+    return environment.get("CYCLOTRON_RETRAIN_REPORT_ONLY", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def hours_since_the_last_task(state, now):

@@ -1074,6 +1074,24 @@ Resources:
         - Name: OPENAI_SERVICE_ACCOUNT_ID
           Value:
             Ref: OpenAIServiceAccountId
+        - Name: CYCLOTRON_DECISION_CONCURRENCY
+          Value: '24'
+        - Name: CYCLOTRON_RETRAIN_MAXIMUM_DOLLARS
+          Value: '10'
+        - Name: CYCLOTRON_RETRAIN_MAXIMUM_VOTES_PER_OUTPUT
+          Value: '1000'
+        - Name: CYCLOTRON_RETRAIN_MINIMUM_HOURS_BETWEEN
+          Value: '24'
+        - Name: CYCLOTRON_RETRAIN_MINIMUM_NEW_DISAGREEMENTS
+          Value: '10'
+        - Name: CYCLOTRON_RETRAIN_RUN_SECONDS
+          Value: '5400'
+        - Name: CYCLOTRON_RETRAIN_MAXIMUM_FLIP_RATE
+          Value: '0.35'
+        - Name: CYCLOTRON_RETRAIN_MAXIMUM_LABEL_SHARE_SHIFT
+          Value: '0.15'
+        - Name: CYCLOTRON_RETRAIN_UNVOTED_SAMPLE
+          Value: '300'
   RetrainingCheckSchedule:
     Type: AWS::Events::Rule
     Properties:
