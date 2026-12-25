@@ -61,6 +61,10 @@ words (scorecard, vote, votes, voting, rationale, labeling, annotator,
 publication, newsroom, site).
 Strings that must keep one go in `docs/glossary-allowlist.txt`.
 
+`src/decision_flywheel/neutral_wording_test.py` applies the same rule to the engine's own strings and prompts:
+story, article, editor, publication, site and the like fail unless the module is a Papyrus adapter module or the
+string is in `docs/neutral-wording-baseline.txt`, a list that may shrink and never grow.
+
 Identifier renames follow in later phases, each merged green. Until then these
 names remain in code, payloads, GraphQL fields, test ids, and CSS classes:
 
