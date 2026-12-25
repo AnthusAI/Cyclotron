@@ -1185,3 +1185,20 @@ def test_a_retrain_reads_a_voted_items_newest_text_while_the_vote_stays_on_its_r
     votes = full_votes(Store(), "list", state, newer_text_counts=counts)
     assert {vote.item_id: vote.values["text"] for vote in votes["a"]} == {"grown": "the full text", "same": "stub"}
     assert counts == {"a": 1}
+
+
+def test_a_run_can_be_set_to_decide_each_output_in_its_own_request_and_back(identity, monkeypatch, tmp_path):
+    import pytest
+
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 0)
+    console = worker.console(account)
+    assert not console.run(target.run_id)["config"].get("isolated_requests")
+    assert console.set_run_setting(target.run_id, "isolated_requests", True) is True
+    assert console.set_run_setting(target.run_id, "isolated_requests", True) is False
+    assert console.run(target.run_id)["config"]["isolated_requests"] is True
+    assert console.set_run_setting(target.run_id, "isolated_requests", False) is True
+    assert not console.run(target.run_id)["config"]["isolated_requests"]
+    with pytest.raises(ValueError):
+        console.set_run_setting(target.run_id, "something_else", True)
+    with pytest.raises(ValueError):
+        console.set_run_setting(target.run_id, "isolated_requests", "yes")

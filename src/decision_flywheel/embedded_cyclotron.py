@@ -152,6 +152,7 @@ class Cyclotron:
         priming_examples: Mapping[str, Sequence[LabeledItem]] | None = None,
         seed_supporting_questions: Mapping[str, Sequence[Mapping[str, Any] | DecisionTask]] | None = None,
         share_supporting_questions: bool | None = None,
+        isolated_requests: bool = False,
         learning: str = "inline",
         max_superseded_passes: int = 3,
         storage=None,
@@ -189,6 +190,7 @@ class Cyclotron:
         if share_supporting_questions is not None and not isinstance(share_supporting_questions, bool):
             raise ValueError("share_supporting_questions must be a bool")
         self.requested_sharing = share_supporting_questions
+        self.isolated_requests = bool(isolated_requests)
         if learning not in LEARNING_MODES:
             raise ValueError(f"learning must be one of {LEARNING_MODES}")
         self.learning = learning
@@ -279,6 +281,7 @@ class Cyclotron:
             max_requests=0,
             observer=self._on_batch,
             share_supporting_questions=seeds.sharing(created=saved is None),
+            isolated_requests=self.isolated_requests,
             storage=self.storage.batch_storage if self.storage is not None else None,
         )
         self.shared.failed_attempts = self.failed_decision_attempts

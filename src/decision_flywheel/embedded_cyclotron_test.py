@@ -253,6 +253,18 @@ def test_several_classifiers_share_one_request_and_are_reviewed_separately(tmp_p
         assert cyclotron.status("timely").pending.decisions_awaiting_review == 1
 
 
+def test_isolated_requests_decide_each_classifier_in_a_request_of_its_own_and_review_them_separately(tmp_path):
+    timely = ClassifierSpec("timely", ("include", "exclude"), "Is this timely?")
+    definition = CyclotronDefinition("newsroom", (RELEVANT, timely))
+    model = Model()
+    with Cyclotron.open(tmp_path / "c", definition, model, isolated_requests=True) as cyclotron:
+        decision = run(cyclotron.decide(item("ref-1")))
+        assert set(decision.results) == {"relevant", "timely"}
+        assert model.calls == 2
+        run(cyclotron.review(decision.decision_id, "include", classifier="relevant"))
+        assert cyclotron.status("timely").pending.decisions_awaiting_review == 1
+
+
 def test_the_request_ceiling_applies_to_each_open(tmp_path):
     model = Model()
     with Cyclotron.open(tmp_path / "c", DEFINITION, model, max_requests=1) as cyclotron:

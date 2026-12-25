@@ -39,6 +39,7 @@ class IterationPlan:
     root_causes: dict = field(default_factory=dict)  # Each due output's topics of why decisions and votes differ.
     policy_elements: dict = field(default_factory=dict)  # Each output's elements proposed from its written policy.
     maximum_votes_per_output: int | None = None  # A ceiling on the votes one site's iteration uses; None uses them all.
+    isolated_requests: bool = False  # Each output is decided in a request of its own: the run's `isolated_requests` setting.
     unvoted: tuple = ()  # Recent items nobody voted on, decided by the live and the new versions to see what moves.
     unvoted_guard: object = None  # The limits on how far those answers may move; None measures without refusing.
 
@@ -255,6 +256,7 @@ async def learn_iteration(plan: IterationPlan, model, optimizer, directory, maxi
         seed_rubrics=plan.rubrics,
         priming_examples=primed,
         max_requests=maximum_requests,
+        isolated_requests=plan.isolated_requests,
     )
     report, adopted, siblings = {}, {}, {}
     now = datetime.now(timezone.utc)
