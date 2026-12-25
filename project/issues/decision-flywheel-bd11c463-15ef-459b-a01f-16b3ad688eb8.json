@@ -1,0 +1,20 @@
+{
+  "id": "decision-flywheel-bd11c463-15ef-459b-a01f-16b3ad688eb8",
+  "title": "Extend retired-word check to engine code and prompts",
+  "description": "glossary_test scans only trace-ui copy. Extend to model-facing strings in src/decision_flywheel with the Papyrus adapter modules as the only exception.",
+  "type": "task",
+  "status": "open",
+  "priority": 2,
+  "assignee": null,
+  "creator": null,
+  "parent": "decision-flywheel-4c0a1045-699d-46ed-863d-caf0f5c2b3f5",
+  "labels": [],
+  "dependencies": [],
+  "comments": [],
+  "created_at": "2026-12-25T15:19:50.055786Z",
+  "updated_at": "2026-12-25T15:19:50.056082Z",
+  "closed_at": null,
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {}
+}

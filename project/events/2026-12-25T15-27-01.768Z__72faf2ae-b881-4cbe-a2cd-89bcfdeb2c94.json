@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "event_id": "72faf2ae-b881-4cbe-a2cd-89bcfdeb2c94",
+  "issue_id": "decision-flywheel-55d017f3-dcc4-421c-9eaa-685c2b37f5a9",
+  "event_type": "issue_created",
+  "occurred_at": "2026-12-25T15:27:01.768Z",
+  "actor_id": "unknown",
+  "payload": {
+    "title": "Show binding display names in the lab API and lab UI (design step 1)",
+    "description": "The lab API StandingRun type (trace-ui/src/labApi.ts) has bindings {id, outputs} with no name. Design: display names live in the account catalog, shown in the Decisions view, Cyclotrons list and run picker; call the concept binding only on configuration screens.",
+    "issue_type": "task",
+    "status": "open",
+    "priority": 3,
+    "assignee": null,
+    "parent": "decision-flywheel-4c0a1045-699d-46ed-863d-caf0f5c2b3f5",
+    "labels": []
+  }
+}

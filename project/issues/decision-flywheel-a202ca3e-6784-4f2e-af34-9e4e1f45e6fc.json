@@ -1,0 +1,20 @@
+{
+  "id": "decision-flywheel-a202ca3e-6784-4f2e-af34-9e4e1f45e6fc",
+  "title": "Neutral wording in model prompts and general code",
+  "description": "Prompts say story/article/editor/doctrine/site/publication; design test: every name must read for news, email and sales leads. JSON keys the model returns (evidence_story_ids etc.) and stored data stay; follow-up. policy_elements.py is owned by the retraining-speed thread. Verify without a paid run: prompt-text tests and a diff of rendered prompts.",
+  "type": "task",
+  "status": "open",
+  "priority": 2,
+  "assignee": null,
+  "creator": null,
+  "parent": "decision-flywheel-4c0a1045-699d-46ed-863d-caf0f5c2b3f5",
+  "labels": [],
+  "dependencies": [],
+  "comments": [],
+  "created_at": "2026-12-25T15:19:49.659957Z",
+  "updated_at": "2026-12-25T15:19:49.660220Z",
+  "closed_at": null,
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {}
+}

@@ -57,7 +57,7 @@ without knowing what a publication is.
 | Today | Becomes | Compatibility |
 |---|---|---|
 | contract `cyclotron-publication/v1` (`publication_lab.py`) | `cyclotron-decision/v1` | v1 accepted as an alias, same operations |
-| `PublicationBinding`, `PublicationTarget`, `PublicationLab`, `PublicationActor`, `*PublicationClient`, `create_publication_*` | `Binding`, `StandingRunConfig`, `DecisionLab`, `CallerActor`, `*DecisionClient`, `create_decision_*` | the old Python names stay as deprecated aliases for one release |
+| `PublicationBinding`, `PublicationTarget`, `PublicationLab`, `PublicationActor`, `*PublicationClient`, `create_publication_*` | `Binding`, `StandingRunConfig`, `DecisionLab`, `CallerActor`, `*DecisionClient`, `create_decision_*` | the old Python names stay as deprecated aliases until Papyrus has moved off them and that release is live on every site (step 4) |
 | env `CYCLOTRON_PUBLICATION_TARGETS`, stack parameter `PublicationTargets`; JSON key `publicationId` | `CYCLOTRON_STANDING_RUNS`, `StandingRuns`; `bindingId` (plus optional `name`) | the loader reads either, and refuses both at once; the stack moves in one change set |
 | `/machine/publications/{publication}/operations`, `…/commands/{job_id}`; `/api/publications/{publication}/…` | `/machine/bindings/{binding}/operations`, `…/commands/{job_id}`; `/api/bindings/{binding}/…` | old paths routed to the same handlers until Papyrus has moved; IAM grants both |
 | `/api/publication-runs/bootstrap`, config key `publication_bootstrap`, record kind `publication-bootstrap` | `/api/standing-runs/bootstrap`, `standing_bootstrap`, `standing-bootstrap` | old route kept; stored runs keep their frozen config (never rewritten: the workspace binding is its hash) and are read under either key |
@@ -104,7 +104,7 @@ standing run (or bindings on a shared one) in the same configuration, and none o
    Papyrus section.
 3. **Papyrus moves** to the new routes, contract id, `bindingId` and the `caller`/`reviewer` feedback shape. This
    is a Papyrus PR; Cyclotron changes nothing.
-4. **Old names retire.** Once nothing has called an old route for a release, the aliases for routes, contract id,
+4. **Old names retire.** Only when Papyrus has moved its priming and curation path (it still sends `cyclotron-publication/v1` and `publicationId` and imports `PublicationLab`, `PublicationActor` and `PublicationAccess`) and that release is live on every site, and then once nothing has called an old route for a release, the aliases for routes, contract id,
    configuration key and Python names are removed. Stored job and record kinds keep their dual read: history is
    never rewritten.
 

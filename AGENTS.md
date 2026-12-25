@@ -4,6 +4,13 @@ Decision-Flywheel is a small, model-neutral library for evaluating and improving
 decision context from trusted labels. Keep its public interface provider-agnostic
 and keep provider-specific behavior inside adapters.
 
+## Boundary
+
+Cyclotron is a general classification and decision engine. Papyrus, a semi-automated newsroom, is one application
+that calls it, and only one example. Name things so they read correctly for news, email and sales leads (see
+`docs/general-decision-engine.md`): item, binding, standing run, caller, reviewer. News words belong only in
+the Papyrus adapter.
+
 ## Rules that matter here
 
 - **Specs first, beside the module.** `foo.py` has `foo_test.py` beside it.

@@ -1,6 +1,8 @@
 # Cyclotron
 
-Editorial intelligence for publications. A cyclotron learns a recurring editorial decision from reviewer feedback and steers itself between reviews.
+A general classification and decision engine. A cyclotron learns a recurring decision (is this item relevant, does this message need a person, is this lead qualified) from reviewer feedback and steers itself between reviews.
+
+Cyclotron is not a newsroom. Papyrus, a semi-automated newsroom, is one application that calls Cyclotron and only one example of how to use it. News-specific behavior belongs in Papyrus's adapter, not in the engine, its prompts or its lab.
 
 Start here:
 

@@ -1,0 +1,20 @@
+{
+  "id": "decision-flywheel-4c0a1045-699d-46ed-863d-caf0f5c2b3f5",
+  "title": "Remove newsroom assumptions from Cyclotron",
+  "description": "Ryan 2026-12-25: Cyclotron is about classification; Papyrus (a semi-automated newsroom) is one example of using it. Align names, prompts, checks and docs with docs/general-decision-engine.md. Parts of policy_elements.py belong to the retraining-speed thread (policy removal).",
+  "type": "epic",
+  "status": "open",
+  "priority": 1,
+  "assignee": null,
+  "creator": null,
+  "parent": null,
+  "labels": [],
+  "dependencies": [],
+  "comments": [],
+  "created_at": "2026-12-25T15:19:36.458270Z",
+  "updated_at": "2026-12-25T15:19:36.458585Z",
+  "closed_at": null,
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {}
+}

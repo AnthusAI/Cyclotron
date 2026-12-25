@@ -1,0 +1,23 @@
+{
+  "id": "decision-flywheel-6695aeba-3fcb-4ba2-a6f5-8ca1393b015d",
+  "title": "Retire the old publication names (design step 4)",
+  "description": "Condition (Papyrus, 2026-12-25): keep accepting every old name until Papyrus has moved its priming and curation path AND that release is live on every site. Old names that must stay: cyclotron-publication/v1, publicationId, /machine/publications, /api/publications, publication-runs bootstrap, CYCLOTRON_PUBLICATION_TARGETS, and the Python names PublicationLab, PublicationActor, PublicationAccess in decision_flywheel.publication_lab (Papyrus imports them). Papyrus still sends the old contract and publicationId from lib/curation-routes.ts and lib/publication-cyclotron.ts. After that, wait one release with no calls to an old route. Stored job and record kinds keep dual read forever.",
+  "type": "task",
+  "status": "open",
+  "priority": 3,
+  "assignee": null,
+  "creator": null,
+  "parent": "decision-flywheel-4c0a1045-699d-46ed-863d-caf0f5c2b3f5",
+  "labels": [],
+  "dependencies": [],
+  "comments": [],
+  "created_at": "2026-12-25T15:27:02.200665Z",
+  "updated_at": "2026-12-25T15:28:59.741319Z",
+  "closed_at": null,
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {
+    "project_label": "decision-flywheel",
+    "source": "shared"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "id": "decision-flywheel-f5733855-1d5f-4401-ad82-bcf6c14866e1",
+  "title": "Add a small lead-scoring standing run as the first non-news example",
+  "description": "Planning only, do not build yet. Design step 'first non-news use case': a small lead-scoring standing run in its own account (binding acme-sales, outputs qualified and segment, reviewer a sales rep in the CRM), end to end on the neutral names, before step 4. No such example exists in the repo today.",
+  "type": "task",
+  "status": "open",
+  "priority": 3,
+  "assignee": null,
+  "creator": null,
+  "parent": "decision-flywheel-4c0a1045-699d-46ed-863d-caf0f5c2b3f5",
+  "labels": [],
+  "dependencies": [],
+  "comments": [],
+  "created_at": "2026-12-25T15:27:01.334401Z",
+  "updated_at": "2026-12-25T15:27:01.335803Z",
+  "closed_at": null,
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {}
+}
