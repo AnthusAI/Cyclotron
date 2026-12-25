@@ -1,0 +1,20 @@
+{
+  "id": "decision-flywheel-81c37fed-c608-4580-8f59-f570bd9d825b",
+  "title": "State the Cyclotron/Papyrus boundary at top of README, docs index, AGENTS.md",
+  "description": "Cyclotron classifies; Papyrus is one example caller. Replace 'Editorial intelligence for publications'.",
+  "type": "task",
+  "status": "open",
+  "priority": 2,
+  "assignee": null,
+  "creator": null,
+  "parent": "decision-flywheel-4c0a1045-699d-46ed-863d-caf0f5c2b3f5",
+  "labels": [],
+  "dependencies": [],
+  "comments": [],
+  "created_at": "2026-12-25T15:19:50.471297Z",
+  "updated_at": "2026-12-25T15:19:50.471541Z",
+  "closed_at": null,
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {}
+}
