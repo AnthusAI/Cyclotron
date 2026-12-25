@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "event_id": "3906890c-e95d-4129-8802-2171e41fde2c",
+  "issue_id": "decision-flywheel-6695aeba-3fcb-4ba2-a6f5-8ca1393b015d",
+  "event_type": "issue_created",
+  "occurred_at": "2026-12-25T15:27:02.200Z",
+  "actor_id": "unknown",
+  "payload": {
+    "title": "Retire the old publication names (design step 4)",
+    "description": "Once nothing has called an old route for a release: remove cyclotron-publication/v1, /machine/publications, /api/publications, publication-runs bootstrap route, CYCLOTRON_PUBLICATION_TARGETS and the Python aliases. Stored job and record kinds keep dual read. Blocked on Papyrus: its lib/curation-routes.ts and lib/publication-cyclotron.ts still use cyclotron-publication/v1 and publicationId (checked 2026-12-25).",
+    "issue_type": "task",
+    "status": "open",
+    "priority": 3,
+    "assignee": null,
+    "parent": "decision-flywheel-4c0a1045-699d-46ed-863d-caf0f5c2b3f5",
+    "labels": []
+  }
+}

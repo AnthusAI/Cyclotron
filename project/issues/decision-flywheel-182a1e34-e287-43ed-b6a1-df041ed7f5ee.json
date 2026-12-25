@@ -1,0 +1,20 @@
+{
+  "id": "decision-flywheel-182a1e34-e287-43ed-b6a1-df041ed7f5ee",
+  "title": "Neutral names for model-returned JSON keys and the stored doctrine key",
+  "description": "evidence_story_ids, must_keep_story_ids, story_ids_fixed_only_by_this, operator_requests.target.stories, and classifier_criteria's doctrine key and 'awaiting editor approval' name suffix. These are schemas and stored data: needs dual read, so plan the migration before renaming. Also the stale lines in docs/neutral-wording-baseline.txt (status text such as 'stories it fixed').",
+  "type": "task",
+  "status": "open",
+  "priority": 3,
+  "assignee": null,
+  "creator": null,
+  "parent": "decision-flywheel-4c0a1045-699d-46ed-863d-caf0f5c2b3f5",
+  "labels": [],
+  "dependencies": [],
+  "comments": [],
+  "created_at": "2026-12-25T15:27:02.613005Z",
+  "updated_at": "2026-12-25T15:27:02.613253Z",
+  "closed_at": null,
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {}
+}
