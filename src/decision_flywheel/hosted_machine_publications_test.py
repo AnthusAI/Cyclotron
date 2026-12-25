@@ -1329,6 +1329,8 @@ def test_prime_rubric_puts_the_text_in_the_current_config_once_changes_nothing_e
 
     first, repeat, changed, wrong_output, extra_field, empty = asyncio.run(go())
     assert first["status"] == "saved" and first["revision"] == before["revision"] + 1 and first["output"] == "alpha"
+    assert (first["outcome"], repeat["outcome"], changed["outcome"]) == ("filled", "primed", "replaced")
+    assert first["liveDecisionsChanged"] is False and changed["liveDecisionsChanged"] is False
     assert repeat["status"] == "unchanged" and repeat["revision"] == first["revision"]
     assert changed["status"] == "saved" and changed["revision"] == first["revision"] + 1
     assert (wrong_output, extra_field, empty) == (403, 400, 400)
@@ -1349,6 +1351,41 @@ def test_prime_rubric_puts_the_text_in_the_current_config_once_changes_nothing_e
     ]
     assert primed_rubrics_of(store.run(run_id)["config"]) == {"alpha": "Include launches and papers."}
     assert len(store.all_events(run_id)) == before_events and not sent and not model.calls
+
+
+def test_a_rubric_primed_after_one_was_learned_is_kept_only_as_a_hint(identity, monkeypatch):
+    from . import hosted_machine_publications as module
+
+    (bff, worker, model, store, config, account, *_, sent, targets, app), wrapped = fixture(identity, monkeypatch)
+    run_id = targets[0].run_id
+    url = "/machine/publications/alpha/operations"
+    monkeypatch.setattr(module, "rubric_was_learned", lambda *arguments: True)
+
+    async def go():
+        async with client(wrapped, config, account) as http:
+            first = await http.post(
+                url, json=body("primeRubric", {"output": "alpha", "rubric": "Prefer launches."}, "rubric-req-7")
+            )
+            repeat = await http.post(
+                url, json=body("primeRubric", {"output": "alpha", "rubric": "Prefer launches."}, "rubric-req-8")
+            )
+            return first.json(), repeat.json()
+
+    first, repeat = asyncio.run(go())
+    assert (first["status"], first["outcome"], repeat["status"], repeat["outcome"]) == ("saved", "hint", "unchanged", "hint")
+    held = next(row for row in store.run(run_id)["config"]["classifiers"] if row["id"] == "alpha")["config"]
+    assert held["rubric_hint"] == "Prefer launches." and not held.get("seed_rubric")
+    from .retraining import primed_rubrics_of, rubric_hints_of, rules_of
+
+    assert rubric_hints_of(store.run(run_id)["config"]) == {"alpha": "Prefer launches."}
+    assert primed_rubrics_of(store.run(run_id)["config"]) == {"alpha": "Prefer launches."}
+    definition_rules = rules_of(
+        SimpleNamespace(classifiers=[SimpleNamespace(id="alpha", task=SimpleNamespace(instructions="Q?"))]),
+        {"alpha": "Old."},
+        {},
+        {"alpha": "Prefer launches."},
+    )
+    assert "Hint from the application: Prefer launches." in definition_rules["alpha"]
 
 
 def test_set_item_text_adds_a_revision_keeps_the_votes_on_the_old_one_and_decides_nothing(identity, monkeypatch):

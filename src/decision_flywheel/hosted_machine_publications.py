@@ -36,6 +36,7 @@ from .hosted_publications import (
     target_for,
 )
 from .journal import uuid
+from .lab_decisions import runtime_reader
 from .machine_access import MachineActor, MachineDenied, verified_caller
 from .prospectus_accounts import AccountAccessDenied
 from .publication_lab import CONTRACT, CONTRACTS, DECISION_CONTRACT, in_contract
@@ -65,6 +66,29 @@ def _text(value, name, *, required=True):
 
 
 MAXIMUM_RUBRIC_CHARACTERS = 200_000
+
+
+def rubric_was_learned(runtime, account, store, run_id, output):
+    """Whether the output's live version holds a rubric that did not come from an application: one a retrain wrote.
+
+    Nothing is learned before the first adoption. A live rubric that matches no text the application handed in, the last
+    two included, counts as learned: the safe side, since a learned rubric is never replaced."""
+    state = read_state(runtime, account, run_id)
+    if not state or not state.get("current"):
+        return False
+    config = store.run(run_id)["config"]
+    row = next(row["config"] for row in config["classifiers"] if row["id"] == output)
+    try:
+        stored = runtime_reader(runtime, account, config["cyclotron_id"], output).observed_state("active")
+    except StorageMissing:
+        return False
+    if not stored:
+        return False
+    held = json.loads(stored).get("config", {}).get("rubric") or ""
+    primed = {"", row.get("seed_rubric") or "", row.get("seed_rubric_replaced") or ""}
+    return held not in primed
+
+
 RECORDERS = ("person", "agent", "automatic")
 
 
@@ -225,7 +249,8 @@ def install_machine_routes(app, runtime):
         if output not in binding.outputs:
             raise HTTPException(403, "output is not part of this publication binding")
         try:
-            saved = await asyncio.to_thread(store.set_classifier_seed_rubric, target.run_id, output, rubric)
+            learned = await asyncio.to_thread(rubric_was_learned, runtime, account, store, target.run_id, output)
+            saved = await asyncio.to_thread(store.set_classifier_seed_rubric, target.run_id, output, rubric, learned=learned)
         except StorageUncertain:
             raise HTTPException(503, "rubric outcome uncertain; retry the same request id") from None
         except ValueError as exc:
@@ -237,6 +262,8 @@ def install_machine_routes(app, runtime):
             "bindingRevision": binding.revision,
             "operation": "primeRubric",
             "status": "saved" if saved["changed"] else "unchanged",
+            "outcome": saved["outcome"],
+            "liveDecisionsChanged": False,
             "requestId": request_id,
             "output": output,
             "revision": saved["revision"],

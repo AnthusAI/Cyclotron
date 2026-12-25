@@ -385,11 +385,21 @@ def definition_of(config):
 
 
 def primed_rubrics_of(config):
-    """Each output's starting rubric as its application last handed it in, for outputs that have one."""
+    """Each output's rubric text as its application last handed it in: the starting rubric, or a hint once one was learned."""
+    texts = {}
+    for row in config["classifiers"]:
+        text = row["config"].get("rubric_hint") or row["config"].get("seed_rubric")
+        if str(text or "").strip():
+            texts[row["id"]] = text
+    return texts
+
+
+def rubric_hints_of(config):
+    """Each output's hint: rubric text handed in after a rubric had been learned, which replaces nothing."""
     return {
-        row["id"]: row["config"]["seed_rubric"]
+        row["id"]: row["config"]["rubric_hint"]
         for row in config["classifiers"]
-        if str(row["config"].get("seed_rubric") or "").strip()
+        if str(row["config"].get("rubric_hint") or "").strip()
     }
 
 
@@ -416,12 +426,16 @@ async def rubric_elements_for_due_outputs(root_cause, due, rubrics, live):
     return elements, record
 
 
-def rules_of(definition, rubrics, live):
+def rules_of(definition, rubrics, live, hints=None):
     """What each classifier's rules say, for the language model that explains its errors: the question and rubric."""
     rules = {}
     for spec in definition.classifiers:
         rubric = live.get(spec.id, {}).get("config", {}).get("rubric") or rubrics.get(spec.id, "")
-        parts = [("Question", spec.task.instructions), ("Rubric", rubric)]
+        parts = [
+            ("Question", spec.task.instructions),
+            ("Rubric", rubric),
+            ("Hint from the application", (hints or {}).get(spec.id, "")),
+        ]
         rules[spec.id] = "\n\n".join(f"{name}: {text}" for name, text in parts if str(text).strip())
     return rules
 
@@ -595,7 +609,7 @@ def retrain(
                 {s.id: s for s in definition.classifiers},
                 definition.seed,
                 maximum_votes_per_output,
-                rules_of(definition, rubrics, live),
+                rules_of(definition, rubrics, live, rubric_hints_of(config)),
             )
         rubric_elements, rubric_record = await rubric_elements_for_due_outputs(root_cause, due, primed_rubrics_of(config), live)
         plan = IterationPlan(

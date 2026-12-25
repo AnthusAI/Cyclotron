@@ -415,7 +415,9 @@ class ResultsConverted:
     after: object  # JournalRecord the commit produced
 
 
-def _primed(config, rubric):
+def _primed(config, rubric, learned=False):
+    if learned:
+        return {"rubric_hint": rubric}
     earlier = config.get("seed_rubric")
     return {"seed_rubric": rubric, **({"seed_rubric_replaced": earlier} if earlier else {})}
 
@@ -1277,25 +1279,29 @@ class S3ConsoleStorage:
 
         return self._mutate(apply)
 
-    def set_classifier_seed_rubric(self, run_id, classifier_id, rubric):
-        """Put the starting rubric in the classifier's current config and in the run's copy of it, touching nothing else.
+    def set_classifier_seed_rubric(self, run_id, classifier_id, rubric, *, learned=False):
+        """Put a rubric the application hands in into the classifier's current config and the run's copy, touching nothing else.
 
-        The text it replaces is kept beside it as ``seed_rubric_replaced``. A live version keeps whatever rubric it holds:
-        priming changes what the next retrain starts from, never a decision. Returns the classifier's revision and whether
-        anything was written. Nothing is saved when both already hold this text.
+        Not yet learned from votes, it is the starting rubric (``seed_rubric``: outcome "filled" when none was primed,
+        "replaced" when it replaces an earlier primed text, kept beside it as ``seed_rubric_replaced``). Once a rubric has
+        been learned it is only a hint for the next retrain (``rubric_hint``, outcome "hint") and replaces nothing. A live
+        version keeps whatever rubric it holds either way: this never changes a decision. Returns the classifier's revision,
+        whether anything was written, and the outcome. Nothing is saved when both already hold this text.
         """
+        key = "rubric_hint" if learned else "seed_rubric"
         current = self.classifier(classifier_id)
         run_row = next((row for row in self.run(run_id)["config"]["classifiers"] if row["id"] == classifier_id), None)
         if run_row is None:
             raise ValueError("the run has no such classifier")
-        catalog_has_it = current["config"].get("seed_rubric") == rubric
-        run_has_it = run_row["config"].get("seed_rubric") == rubric
+        catalog_has_it = current["config"].get(key) == rubric
+        run_has_it = run_row["config"].get(key) == rubric
+        outcome = "hint" if learned else ("replaced" if current["config"].get("seed_rubric") else "filled")
         if catalog_has_it and run_has_it:
-            return {"revision": current["revision"], "changed": False}
+            return {"revision": current["revision"], "changed": False, "outcome": "hint" if learned else "primed"}
         revision = current["revision"]
         if not catalog_has_it:
             revision = self.save_classifier(
-                classifier_id, current["name"], {**current["config"], **_primed(current["config"], rubric)}
+                classifier_id, current["name"], {**current["config"], **_primed(current["config"], rubric, learned)}
             )["revision"]
         if not run_has_it:
 
@@ -1304,11 +1310,11 @@ class S3ConsoleStorage:
                 config = load_config(run["config"])
                 for row in config["classifiers"]:
                     if row["id"] == classifier_id:
-                        row["config"] = {**row["config"], **_primed(row["config"], rubric)}
+                        row["config"] = {**row["config"], **_primed(row["config"], rubric, learned)}
                 run["config"] = encoded(config)
 
             self._mutate(apply)
-        return {"revision": revision, "changed": True}
+        return {"revision": revision, "changed": True, "outcome": outcome}
 
     def save_item_list(self, identifier, name):
         if not identifier or not name.strip():

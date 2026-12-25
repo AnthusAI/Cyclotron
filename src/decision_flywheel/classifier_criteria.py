@@ -242,7 +242,7 @@ def plan_definition(store, criteria, steps, definition: Mapping) -> DefinitionSt
     return DefinitionStep("define", definition["id"], name, tuple(refs), settings)
 
 
-PRIMED_KEYS = ("seed_rubric", "seed_rubric_replaced")
+PRIMED_KEYS = ("seed_rubric", "seed_rubric_replaced", "rubric_hint")
 
 
 def _primed_keys(config):
