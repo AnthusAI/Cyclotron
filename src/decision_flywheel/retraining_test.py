@@ -844,26 +844,26 @@ def test_the_vote_ceiling_comes_from_the_environment_and_must_leave_enough_to_le
         maximum_votes_from({"CYCLOTRON_RETRAIN_MAXIMUM_VOTES_PER_OUTPUT": "10"})
 
 
-def test_the_policy_a_site_hands_in_becomes_proposed_elements_and_a_site_without_one_is_skipped():
-    from .policy_elements_test import LAUNCH_QUOTE, POLICY, Transport, element
-    from .retraining import policies_of, policy_elements_for_due_outputs
+def test_the_rubric_an_application_primes_becomes_proposed_elements_and_an_output_without_one_is_skipped():
+    from .retraining import primed_rubrics_of, rubric_elements_for_due_outputs
+    from .rubric_elements_test import LAUNCH_QUOTE, RUBRIC, Transport, element
 
     config = {
         "classifiers": [
-            {"id": "alpha", "config": {"policy": POLICY}},
+            {"id": "alpha", "config": {"seed_rubric": RUBRIC}},
             {"id": "beta", "config": {}},
         ]
     }
-    assert policies_of(config) == {"alpha": POLICY}
+    assert primed_rubrics_of(config) == {"alpha": RUBRIC}
     transport = Transport([element()])
     elements, record = asyncio.run(
-        policy_elements_for_due_outputs(SimpleNamespace(transport=transport), ("alpha", "beta"), policies_of(config), {})
+        rubric_elements_for_due_outputs(SimpleNamespace(transport=transport), ("alpha", "beta"), primed_rubrics_of(config), {})
     )
     assert [e.name for e in elements["alpha"]] == ["is-a-launch-announcement"] and elements["alpha"][0].quote == LAUNCH_QUOTE
     assert record["alpha"] == {"status": "proposed", "accepted": ["is-a-launch-announcement"], "refused": []}
-    assert record["beta"] == {"status": "skipped", "reason": "no policy handed in"}
+    assert record["beta"] == {"status": "skipped", "reason": "no rubric handed in"}
     assert (
-        asyncio.run(policy_elements_for_due_outputs(None, ("alpha",), {"alpha": POLICY}, {}))[1]["alpha"]["status"] == "skipped"
+        asyncio.run(rubric_elements_for_due_outputs(None, ("alpha",), {"alpha": RUBRIC}, {}))[1]["alpha"]["status"] == "skipped"
     )
 
 

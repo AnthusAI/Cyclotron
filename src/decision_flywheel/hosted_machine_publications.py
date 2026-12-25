@@ -1,6 +1,6 @@
 """Machine routes for standing publication targets (SigV4 service principals, no human session).
 
-``POST /machine/bindings/{binding}/operations`` accepts ``decide``, ``status``, ``report``, ``feedback``, ``setPolicy`` and ``setItemText``.
+``POST /machine/bindings/{binding}/operations`` accepts ``decide``, ``status``, ``report``, ``feedback``, ``primeRubric`` and ``setItemText``.
 ``GET  /machine/bindings/{binding}/commands/{jobId}`` polls a queued ``decide``.
 ``POST /machine/decisions`` queues one ``decide`` answering several bindings of a standing target.
 ``GET  /machine/decisions/{jobId}`` polls it and returns every requested binding's projection.
@@ -64,7 +64,7 @@ def _text(value, name, *, required=True):
     return value
 
 
-MAXIMUM_POLICY_CHARACTERS = 200_000
+MAXIMUM_RUBRIC_CHARACTERS = 200_000
 RECORDERS = ("person", "agent", "automatic")
 
 
@@ -126,7 +126,7 @@ def install_machine_routes(app, runtime):
             if (
                 set(body) != keys
                 or body["contractVersion"] != contract
-                or name not in ("decide", "feedback", "setPolicy", "setItemText", *READS)
+                or name not in ("decide", "feedback", "primeRubric", "setItemText", *READS)
                 or not isinstance(body["payload"], dict)
             ):
                 raise ValueError()
@@ -158,8 +158,8 @@ def install_machine_routes(app, runtime):
             raise HTTPException(409, "publication criteria are pending")
         if name == "setItemText":
             return answer(contract, await set_item_text(account, target, binding, run, store, body["requestId"], payload))
-        if name == "setPolicy":
-            return answer(contract, await set_policy(account, target, binding, store, body["requestId"], payload))
+        if name == "primeRubric":
+            return answer(contract, await prime_rubric(account, target, binding, store, body["requestId"], payload))
         if name == "feedback":
             return answer(
                 contract,
@@ -216,18 +216,18 @@ def install_machine_routes(app, runtime):
             "itemRevision": saved["revision"],
         }
 
-    async def set_policy(account, target, binding, store, request_id, payload):
-        if set(payload) != {"output", "policy"}:
-            raise HTTPException(400, "setPolicy payload is exactly output and policy")
-        output, policy = _text(payload["output"], "output"), _text(payload["policy"], "policy")
-        if len(policy) > MAXIMUM_POLICY_CHARACTERS:
-            raise HTTPException(400, "policy is too long")
+    async def prime_rubric(account, target, binding, store, request_id, payload):
+        if set(payload) != {"output", "rubric"}:
+            raise HTTPException(400, "primeRubric payload is exactly output and rubric")
+        output, rubric = _text(payload["output"], "output"), _text(payload["rubric"], "rubric")
+        if len(rubric) > MAXIMUM_RUBRIC_CHARACTERS:
+            raise HTTPException(400, "rubric is too long")
         if output not in binding.outputs:
             raise HTTPException(403, "output is not part of this publication binding")
         try:
-            saved = await asyncio.to_thread(store.set_classifier_policy, target.run_id, output, policy)
+            saved = await asyncio.to_thread(store.set_classifier_seed_rubric, target.run_id, output, rubric)
         except StorageUncertain:
-            raise HTTPException(503, "policy outcome uncertain; retry the same request id") from None
+            raise HTTPException(503, "rubric outcome uncertain; retry the same request id") from None
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
         return {
@@ -235,7 +235,7 @@ def install_machine_routes(app, runtime):
             "accountId": account,
             "publicationId": binding.publication_id,
             "bindingRevision": binding.revision,
-            "operation": "setPolicy",
+            "operation": "primeRubric",
             "status": "saved" if saved["changed"] else "unchanged",
             "requestId": request_id,
             "output": output,

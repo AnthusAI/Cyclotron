@@ -17,7 +17,7 @@ from .hosted_publications_test import ITEM, PUBS, setup
 from .machine_access import MachineActor, MachineDenied
 from .provider_credentials import ProviderKeyUnavailable
 from .record_lake import RecordUncertain
-from .retraining import policies_of
+from .retraining import primed_rubrics_of
 from .s3_batch_storage import S3BatchStorage
 from .s3_console_storage import S3ConsoleStorage
 from .s3_journal_test import S3Error
@@ -1293,7 +1293,7 @@ def test_an_item_may_carry_only_the_context_of_the_bindings_it_is_decided_for():
         check_context_fields({"text": "x", "context_b": "c"}, target, {"a"})
 
 
-def test_set_policy_puts_the_text_in_the_current_config_once_changes_nothing_else_and_starts_no_work(identity, monkeypatch):
+def test_prime_rubric_puts_the_text_in_the_current_config_once_changes_nothing_else_and_starts_no_work(identity, monkeypatch):
     (bff, worker, model, store, config, account, *_, sent, targets, app), wrapped = fixture(identity, monkeypatch)
     run_id = targets[0].run_id
     url = "/machine/publications/alpha/operations"
@@ -1304,20 +1304,20 @@ def test_set_policy_puts_the_text_in_the_current_config_once_changes_nothing_els
     async def go():
         async with client(wrapped, config, account) as http:
             first = await http.post(
-                url, json=body("setPolicy", {"output": "alpha", "policy": "Include launches."}, "policy-req-1")
+                url, json=body("primeRubric", {"output": "alpha", "rubric": "Include launches."}, "rubric-req-1")
             )
             assert first.status_code == 200, first.text
             repeat = await http.post(
-                url, json=body("setPolicy", {"output": "alpha", "policy": "Include launches."}, "policy-req-2")
+                url, json=body("primeRubric", {"output": "alpha", "rubric": "Include launches."}, "rubric-req-2")
             )
             changed = await http.post(
-                url, json=body("setPolicy", {"output": "alpha", "policy": "Include launches and papers."}, "policy-req-3")
+                url, json=body("primeRubric", {"output": "alpha", "rubric": "Include launches and papers."}, "rubric-req-3")
             )
-            wrong_output = await http.post(url, json=body("setPolicy", {"output": "beta", "policy": "Text."}, "policy-req-4"))
+            wrong_output = await http.post(url, json=body("primeRubric", {"output": "beta", "rubric": "Text."}, "rubric-req-4"))
             extra_field = await http.post(
-                url, json=body("setPolicy", {"output": "alpha", "policy": "T.", "question": "Q?"}, "policy-req-5")
+                url, json=body("primeRubric", {"output": "alpha", "rubric": "T.", "question": "Q?"}, "rubric-req-5")
             )
-            empty = await http.post(url, json=body("setPolicy", {"output": "alpha", "policy": " "}, "policy-req-6"))
+            empty = await http.post(url, json=body("primeRubric", {"output": "alpha", "rubric": " "}, "rubric-req-6"))
             return (
                 first.json(),
                 repeat.json(),
@@ -1333,11 +1333,21 @@ def test_set_policy_puts_the_text_in_the_current_config_once_changes_nothing_els
     assert changed["status"] == "saved" and changed["revision"] == first["revision"] + 1
     assert (wrong_output, extra_field, empty) == (403, 400, 400)
     after = store.classifier("alpha")
-    assert after["config"] == {**before["config"], "policy": "Include launches and papers."}
+    assert after["config"] == {
+        **before["config"],
+        "seed_rubric": "Include launches and papers.",
+        "seed_rubric_replaced": "Include launches.",
+    }
     run_row = next(row for row in store.run(run_id)["config"]["classifiers"] if row["id"] == "alpha")
-    assert run_row["config"] == {**run_row["config"], "policy": "Include launches and papers."}
-    assert {k: v for k, v in run_row["config"].items() if k != "policy"} == run_row_before["config"]
-    assert policies_of(store.run(run_id)["config"]) == {"alpha": "Include launches and papers."}
+    assert run_row["config"] == {
+        **run_row["config"],
+        "seed_rubric": "Include launches and papers.",
+        "seed_rubric_replaced": "Include launches.",
+    }
+    assert {k: v for k, v in run_row["config"].items() if k not in ("seed_rubric", "seed_rubric_replaced")} == run_row_before[
+        "config"
+    ]
+    assert primed_rubrics_of(store.run(run_id)["config"]) == {"alpha": "Include launches and papers."}
     assert len(store.all_events(run_id)) == before_events and not sent and not model.calls
 
 

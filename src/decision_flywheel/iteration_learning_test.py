@@ -328,21 +328,21 @@ def test_an_element_that_adds_nothing_to_the_main_decision_is_dropped_with_its_r
     assert "not above zero" in selection.verdicts["noise"]["reason"]
 
 
-def test_an_element_proposed_from_the_policy_is_tried_with_the_optimizers_and_kept_when_it_helps(tmp_path):
-    from .policy_elements import PolicyElement
+def test_an_element_proposed_from_the_rubric_is_tried_with_the_optimizers_and_kept_when_it_helps(tmp_path):
+    from .rubric_elements import RubricElement
 
-    from_the_policy = PolicyElement(
+    from_the_rubric = RubricElement(
         "is-launch", "Is this story a launch post for a product, model or feature?", "quoted", "exclude"
     )
     result = asyncio.run(
         learn_iteration(
-            plan(votes={"one": votes_with_a_hidden_launch_rule(160), "two": ()}, policy_elements={"one": (from_the_policy,)}),
+            plan(votes={"one": votes_with_a_hidden_launch_rule(160), "two": ()}, rubric_elements={"one": (from_the_rubric,)}),
             ModelThatSeesTheLaunchCue(),
             OptimizerAgent(Luna()),
             tmp_path,
         )
     )
     report = result["report"]["one"]
-    assert report["policyElements"] == [{"name": "is-launch", "leans": "exclude", "kept": True}]
+    assert report["rubricElements"] == [{"name": "is-launch", "leans": "exclude", "kept": True}]
     assert "is-launch" in [element["name"] for element in report["elements"]]
     assert report["acceptance"]["accepted"]
