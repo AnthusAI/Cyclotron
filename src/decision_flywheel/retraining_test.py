@@ -502,7 +502,7 @@ def test_a_retrain_hands_the_prompt_writer_topics_of_why_decisions_and_votes_dif
     assert RecordingLuna.briefings_asking_for_a_question_per_cause > 0
     assert ran["topics"] and all(set(topic) == {"quadrant", "label", "cause", "count"} for topic in ran["topics"])
     assert all(
-        "The site's rules" in prompt and "Question: " in prompt for prompt in transport.prompts if "agree or differ" in prompt
+        "The classifier's rules" in prompt and "Question: " in prompt for prompt in transport.prompts if "agree or differ" in prompt
     )
 
 

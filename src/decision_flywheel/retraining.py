@@ -417,7 +417,7 @@ async def rubric_elements_for_due_outputs(root_cause, due, rubrics, live):
 
 
 def rules_of(definition, rubrics, live):
-    """What each site's rules say, for the language model that explains its errors: the question and rubric."""
+    """What each classifier's rules say, for the language model that explains its errors: the question and rubric."""
     rules = {}
     for spec in definition.classifiers:
         rubric = live.get(spec.id, {}).get("config", {}).get("rubric") or rubrics.get(spec.id, "")

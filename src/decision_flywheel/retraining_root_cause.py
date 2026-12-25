@@ -23,7 +23,7 @@ EXPLANATION_SYSTEM = (
 LABEL_SYSTEM = 'Reply with one JSON object {"label": "..."}: a 3 to 6 word label for the common theme of these explanations.'
 CAUSE_SYSTEM = (
     'Reply with one JSON object {"cause": "..."}: in two sentences, the root cause shared by these classifier errors. '
-    "Say which of the site's rules was missed or misapplied, or that no rule covers it, and name the fact about the story "
+    "Say which of the classifier's rules was missed or misapplied, or that no rule covers it, and name the fact about the story "
     "that a new yes/no question could detect."
 )
 
@@ -84,7 +84,7 @@ class OpenAIRootCause:
         return reply
 
     async def explainer(self, record, quadrant):
-        rules = f"The site's rules:\n{self.rules}\n\n" if self.rules else ""
+        rules = f"The classifier's rules:\n{self.rules}\n\n" if self.rules else ""
         prompt = (
             f"{rules}Quadrant: {quadrant}\nClassifier said relevant: {record.predicted_probability >= self.settings.cutoff}\n"
             f"Editor said relevant: {record.human_label}\nEditor's reason: {record.human_explanation}\n\nStory:\n{record.text}"
@@ -101,7 +101,7 @@ class OpenAIRootCause:
             {"role": "system", "content": CAUSE_SYSTEM},
             {
                 "role": "user",
-                "content": (f"The site's rules:\n{self.rules}\n\n" if self.rules else "")
+                "content": (f"The classifier's rules:\n{self.rules}\n\n" if self.rules else "")
                 + f"Topic: {topic_label}\n"
                 + "\n".join(exemplars),
             },
