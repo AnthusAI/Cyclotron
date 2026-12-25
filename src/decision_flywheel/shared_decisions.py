@@ -1,5 +1,6 @@
 """Durable complete-request batch cache and a run-wide paid-attempt ceiling."""
 
+import asyncio
 import hashlib
 import json
 from contextlib import contextmanager
@@ -33,15 +34,44 @@ def feature_context_identity(model_identity, configs, training):
     return model_identity + ":shared-features-v1:" + key(context)
 
 
+def _merged_payload(payloads):
+    """One payload standing for the separate requests of isolated classifiers: every answer, every exchange, the usage summed."""
+    answers, exchanges, usage = {}, [], {}
+    for payload in payloads:
+        answers.update(payload["result"]["answers"])
+        exchanges.extend(payload["exchanges"])
+        for name, value in (payload["result"]["usage"] or {}).items():
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                usage[name] = usage.get(name, 0) + value
+    first = payloads[0]["result"]
+    latency = max(payload["result"]["latency_ms"] for payload in payloads)
+    return {
+        "result": {**first, "answers": answers, "usage": usage or first["usage"], "latency_ms": latency},
+        "exchanges": exchanges,
+    }
+
+
 class SharedDecisions:
     def __init__(
-        self, path, model, *, max_requests, observer, share_supporting_questions=False, storage=None, context_fields=None
+        self,
+        path,
+        model,
+        *,
+        max_requests,
+        observer,
+        share_supporting_questions=False,
+        storage=None,
+        context_fields=None,
+        isolated_requests=False,
     ):
         self.model, self.max_requests, self.observer = model, max_requests, observer
         # {classifier id: item field}: that classifier's own context (trusted binding configuration, never a stored classifier setting).
         self.context_fields = dict(context_fields or {})
         # Off for stores created before sharing existed: their requests never change.
         self.share_supporting_questions = bool(share_supporting_questions)
+        # On, each classifier is decided in a request of its own, holding only its own rubric, questions, examples and
+        # context, so a change to one classifier can never change another's request, answers or features.
+        self.isolated_requests = bool(isolated_requests)
         self.storage = storage if storage is not None else SQLiteBatchStorage(path)
         # How many attempts a request whose attempt failed gets without an explicit retry; None needs one every time.
         self.failed_attempts = None
@@ -101,6 +131,8 @@ class SharedDecisions:
         }
 
     def scope(self, identifier, config, training):
+        if self.isolated_requests:
+            return ({identifier: config}, {identifier: tuple(training)})
         return ({**self.context_configs, identifier: config}, {**self.context_training, identifier: tuple(training)})
 
     @property
@@ -121,9 +153,26 @@ class SharedDecisions:
                 capabilities.validate_context(scope["examples"])
 
     async def prepare(self, configs, target, training, *, now=None, options=None):
+        if not self.isolated_requests or len(configs) < 2:
+            return await self._prepare_request(configs, target, training, now=now, options=options, fresh=True)
+        now = now or datetime.now(timezone.utc)
+        self.prepared = {}
+        parts = await asyncio.gather(
+            *(
+                self._prepare_request({identifier: config}, target, {identifier: training[identifier]}, now=now, options=options)
+                for identifier, config in configs.items()
+            )
+        )
+        payloads = [payload for payload, _ in parts]
+        self.identity = key(sorted(fingerprint for _, _, fingerprint, _ in self.prepared.values()))
+        self.prepared_scope = (dict(configs), {cid: tuple(rows) for cid, rows in training.items()})
+        return _merged_payload(payloads), now
+
+    async def _prepare_request(self, configs, target, training, *, now=None, options=None, fresh=False):
         # Prepared children belong to exactly one complete batch. A later
         # scope must not silently retain answers from its predecessor.
-        self.prepared = {}
+        if fresh:
+            self.prepared = {}
         options = options or CacheOptions()
         now = now or datetime.now(timezone.utc)
         request, identities, composition = batch_request(

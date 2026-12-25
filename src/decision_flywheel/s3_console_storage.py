@@ -1301,6 +1301,24 @@ class S3ConsoleStorage:
             self._mutate(apply)
         return {"revision": revision, "changed": True}
 
+    RUN_SETTINGS = ("isolated_requests",)
+
+    def set_run_setting(self, run_id, name, value):
+        """Set one named on/off setting in the run's config and nothing else. Returns whether anything changed."""
+        if name not in self.RUN_SETTINGS or type(value) is not bool:
+            raise ValueError(f"run settings are on/off values named one of {self.RUN_SETTINGS}")
+        if bool(self.run(run_id)["config"].get(name)) == value:
+            return False
+
+        def apply(stored):
+            run = self._run(stored, run_id)
+            config = load_config(run["config"])
+            config[name] = value
+            run["config"] = encoded(config)
+
+        self._mutate(apply)
+        return True
+
     def save_item_list(self, identifier, name):
         if not identifier or not name.strip():
             raise ValueError("item list identity and name required")

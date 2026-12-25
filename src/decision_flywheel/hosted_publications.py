@@ -635,6 +635,7 @@ class PublicationCommandRuntime:
                 max_requests=None,
                 failed_decision_attempts=FAILED_DECISION_ATTEMPTS,
                 context_fields={output: b.context_field for b in target.bindings if b.context_field for output in b.outputs},
+                isolated_requests=bool(config.get("isolated_requests")),
             )
             return SimpleNamespace(engine=engine, model=bound, close=engine.close)
 

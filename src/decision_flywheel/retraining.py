@@ -607,6 +607,7 @@ def retrain(
             policy_elements=policy_elements,
             maximum_votes_per_output=maximum_votes_per_output,
             unvoted=unvoted,
+            isolated_requests=bool(config.get("isolated_requests")),
             unvoted_guard=unvoted_guard,
         )
         result = await learn_iteration(
@@ -837,6 +838,11 @@ def main():
 
     if revert_requested():
         main_revert(host, target)
+        return
+    if os.environ.get("CYCLOTRON_RETRAIN_ACTION", "").strip() == "set-isolated-requests":
+        wanted = os.environ.get("CYCLOTRON_ISOLATED_REQUESTS", "").strip().lower() in ("1", "true", "yes", "on")
+        changed = host.console(account).set_run_setting(run, "isolated_requests", wanted)
+        print(json.dumps({"event": "isolated_requests_set", "run": run, "isolated": wanted, "changed": changed}), flush=True)
         return
     config = host.console(account).run(run)["config"]
     model, _ = host.model_factory(config)
