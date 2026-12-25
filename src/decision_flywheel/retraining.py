@@ -454,21 +454,32 @@ def live_store(runtime, account_id, config):
 VOTE_LOAD_WORKERS = 16
 
 
-def full_votes(store, list_id, state, workers=VOTE_LOAD_WORKERS):
+def full_votes(store, list_id, state, workers=VOTE_LOAD_WORKERS, newer_text_counts=None):
     """Every voted item's content. One read per vote, so they are read several at a time: thousands of reads in turn took
     ten minutes of a retraining task before any decision was made."""
     wanted = [(output, item_id, row) for output, rows in state["votes"].items() for item_id, row in rows.items()]
     with ThreadPoolExecutor(max_workers=workers) as pool:
         contents = list(pool.map(lambda entry: _values(store, list_id, entry[1], entry[2]["revision"]), wanted))
     votes = {output: [] for output in state["votes"]}
-    for (output, item_id, row), content in zip(wanted, contents):
+    for (output, item_id, row), (content, used_newer_text) in zip(wanted, contents):
+        if newer_text_counts is not None and used_newer_text:
+            newer_text_counts[output] = newer_text_counts.get(output, 0) + 1
         votes[output].append(Vote(output, item_id, content, row["label"], row["comment"], row.get("recordedBy")))
     return {output: tuple(rows) for output, rows in votes.items()}
 
 
 def _values(store, list_id, item_id, revision):
+    """A vote's item content, at the newest revision the item has, and whether that is newer than the one voted on.
+
+    The vote stays attached to the revision it was cast on; only the text the retrain reads moves forward, so text
+    captured after the vote is what the model is shown.
+    """
+    latest_content = getattr(store, "latest_item_content", None)
+    latest = latest_content(list_id, item_id) if latest_content else None
+    if latest is not None and latest["revision"] > revision:
+        return latest["values"], True
     values = store.item_revision(list_id, item_id, revision)
-    return values.get("values", values)
+    return values.get("values", values), False
 
 
 def unvoted_items_for(store, config, votes, definition, guard):
@@ -547,8 +558,11 @@ def retrain(
         sorted(output for output, row in decisions.items() if row["due"] and (only_outputs is None or output in only_outputs))
     )
     definition, rubrics = definition_of(config)
+    votes_with_newer_text = {}
     votes, near_empty_votes_skipped = without_near_empty_items(
-        full_votes(store, config["item_list_id"], current), definition, minimum_text_characters
+        full_votes(store, config["item_list_id"], current, newer_text_counts=votes_with_newer_text),
+        definition,
+        minimum_text_characters,
     )
     if near_empty_votes_skipped:
         due = tuple(output for output in due if votes.get(output))
@@ -618,6 +632,7 @@ def retrain(
         "rootCauses": root_cause_record,
         "policyElements": policy_record,
         "nearEmptyVotesSkipped": near_empty_votes_skipped,
+        "votesReadAtNewerText": votes_with_newer_text,
         "estimate": cost_estimate,
     }
     print(

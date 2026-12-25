@@ -1,6 +1,6 @@
 """Machine routes for standing publication targets (SigV4 service principals, no human session).
 
-``POST /machine/bindings/{binding}/operations`` accepts ``decide``, ``status``, ``report``, ``feedback`` and ``setPolicy``.
+``POST /machine/bindings/{binding}/operations`` accepts ``decide``, ``status``, ``report``, ``feedback``, ``setPolicy`` and ``setItemText``.
 ``GET  /machine/bindings/{binding}/commands/{jobId}`` polls a queued ``decide``.
 ``POST /machine/decisions`` queues one ``decide`` answering several bindings of a standing target.
 ``GET  /machine/decisions/{jobId}`` polls it and returns every requested binding's projection.
@@ -126,7 +126,7 @@ def install_machine_routes(app, runtime):
             if (
                 set(body) != keys
                 or body["contractVersion"] != contract
-                or name not in ("decide", "feedback", "setPolicy", *READS)
+                or name not in ("decide", "feedback", "setPolicy", "setItemText", *READS)
                 or not isinstance(body["payload"], dict)
             ):
                 raise ValueError()
@@ -156,6 +156,8 @@ def install_machine_routes(app, runtime):
             return answer(contract, snapshot)
         if meta.get("pendingOutputs"):
             raise HTTPException(409, "publication criteria are pending")
+        if name == "setItemText":
+            return answer(contract, await set_item_text(account, target, binding, run, store, body["requestId"], payload))
         if name == "setPolicy":
             return answer(contract, await set_policy(account, target, binding, store, body["requestId"], payload))
         if name == "feedback":
@@ -188,6 +190,31 @@ def install_machine_routes(app, runtime):
         except ValueError as exc:
             return answer(contract, {**meta, "code": "request_conflict", "message": str(exc)}, 409)
         return answer(contract, {**meta, "jobId": job["id"], "status": job["status"]}, 202)
+
+    async def set_item_text(account, target, binding, run, store, request_id, payload):
+        if set(payload) != {"itemId", "text"}:
+            raise HTTPException(400, "setItemText payload is exactly itemId and text")
+        item_id, text = _text(payload["itemId"], "item id"), _text(payload["text"], "text")
+        fields = {row["config"].get("input_field", "text") for row in run["config"]["classifiers"]}
+        if len(fields) != 1:
+            raise HTTPException(409, "this run's outputs read different text fields")
+        try:
+            saved = await asyncio.to_thread(store.set_standing_item_text, target.run_id, item_id, fields.pop(), text)
+        except StorageUncertain:
+            raise HTTPException(503, "text outcome uncertain; retry the same request id") from None
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        return {
+            "contractVersion": CONTRACT,
+            "accountId": account,
+            "publicationId": binding.publication_id,
+            "bindingRevision": binding.revision,
+            "operation": "setItemText",
+            "status": "saved" if saved["changed"] else "unchanged",
+            "requestId": request_id,
+            "itemId": item_id,
+            "itemRevision": saved["revision"],
+        }
 
     async def set_policy(account, target, binding, store, request_id, payload):
         if set(payload) != {"output", "policy"}:

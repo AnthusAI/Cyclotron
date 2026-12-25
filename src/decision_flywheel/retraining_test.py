@@ -1164,3 +1164,24 @@ def test_the_unvoted_sample_skips_voted_items_and_repeats_for_the_same_seed():
     assert verdict["labelShare"]["include"] == {"before": 0.0, "after": 0.3}
     wider = compare_unvoted(before, {**after, "i3": "include", "i4": "include"}, UnvotedGuard(300, 0.35, 0.35))
     assert not wider["accepted"] and len(wider["reasons"]) == 2
+
+
+def test_a_retrain_reads_a_voted_items_newest_text_while_the_vote_stays_on_its_revision():
+    from .retraining import full_votes
+
+    class Store:
+        def item_revision(self, list_id, item_id, revision):
+            return {"values": {"text": "stub"}}
+
+        def latest_item_content(self, list_id, item_id):
+            return (
+                {"revision": 2, "values": {"text": "the full text"}}
+                if item_id == "grown"
+                else {"revision": 1, "values": {"text": "stub"}}
+            )
+
+    state = {"votes": {"a": {name: {"revision": 1, "label": "include", "comment": ""} for name in ("grown", "same")}}}
+    counts = {}
+    votes = full_votes(Store(), "list", state, newer_text_counts=counts)
+    assert {vote.item_id: vote.values["text"] for vote in votes["a"]} == {"grown": "the full text", "same": "stub"}
+    assert counts == {"a": 1}
