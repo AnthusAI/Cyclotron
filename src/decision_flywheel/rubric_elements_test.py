@@ -2,9 +2,9 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-from .policy_elements import PolicyElement, propose_policy_elements
+from .rubric_elements import RubricElement, propose_rubric_elements
 
-POLICY = (
+RUBRIC = (
     "We cover how information systems work and fail. We do not cover release announcements on their own: "
     "a launch post, a press release or a now available note. Prefer primary documentation."
 )
@@ -30,14 +30,14 @@ def element(**changes):
     }
 
 
-def propose(elements, policy=POLICY, existing=()):
-    return asyncio.run(propose_policy_elements(Transport(elements), policy, existing))
+def propose(elements, rubric=RUBRIC, existing=()):
+    return asyncio.run(propose_rubric_elements(Transport(elements), rubric, existing))
 
 
 def test_a_rule_becomes_a_yes_no_element_that_quotes_its_source_sentence():
     accepted, refused = propose([element()])
     assert refused == []
-    assert accepted == (PolicyElement("is-a-launch-announcement", element()["instructions"], LAUNCH_QUOTE, "exclude"),)
+    assert accepted == (RubricElement("is-a-launch-announcement", element()["instructions"], LAUNCH_QUOTE, "exclude"),)
     assert accepted[0].as_task() == {
         "name": "is-a-launch-announcement",
         "labels": ["yes", "no"],
@@ -45,10 +45,10 @@ def test_a_rule_becomes_a_yes_no_element_that_quotes_its_source_sentence():
     }
 
 
-def test_an_element_that_quotes_a_rule_the_policy_does_not_state_is_refused():
+def test_an_element_that_quotes_a_rule_the_rubric_does_not_state_is_refused():
     accepted, refused = propose([element(quote="We never cover sports.")])
     assert accepted == () and refused == [
-        {"name": "is-a-launch-announcement", "reason": "the quote is not a sentence of the policy"}
+        {"name": "is-a-launch-announcement", "reason": "the quote is not a sentence of the rubric"}
     ]
 
 
@@ -77,7 +77,7 @@ def test_a_duplicate_of_a_proposed_or_live_element_is_refused():
     assert len(accepted) == 1 and refused[0]["reason"] == "duplicates an element already proposed or live"
 
 
-def test_a_site_may_have_as_many_elements_from_its_policy_as_it_states_rules():
+def test_a_site_may_have_as_many_elements_from_its_rubric_as_it_states_rules():
     rows = [
         element(name=f"launch-{n}", instructions=f"Is this story launch number {chr(97 + n)} for a product or model?")
         for n in range(12)
@@ -86,13 +86,13 @@ def test_a_site_may_have_as_many_elements_from_its_policy_as_it_states_rules():
     assert len(accepted) == 12 and refused == []
 
 
-def test_no_policy_means_no_call_and_no_elements():
+def test_no_rubric_means_no_call_and_no_elements():
     transport = Transport([element()])
-    assert asyncio.run(propose_policy_elements(transport, "  ", ())) == ((), [])
+    assert asyncio.run(propose_rubric_elements(transport, "  ", ())) == ((), [])
     assert transport.messages == []
 
 
-def test_a_rule_added_to_the_policy_reaches_the_next_proposal():
+def test_a_rule_added_to_the_rubric_reaches_the_next_proposal():
     transport = Transport([])
-    asyncio.run(propose_policy_elements(transport, POLICY + " We never cover rumors.", ()))
+    asyncio.run(propose_rubric_elements(transport, RUBRIC + " We never cover rumors.", ()))
     assert "We never cover rumors." in transport.messages[0][1]["content"]

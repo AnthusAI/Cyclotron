@@ -1,6 +1,6 @@
 """Machine routes for standing publication targets (SigV4 service principals, no human session).
 
-``POST /machine/bindings/{binding}/operations`` accepts ``decide``, ``status``, ``report``, ``feedback``, ``setPolicy`` and ``setItemText``.
+``POST /machine/bindings/{binding}/operations`` accepts ``decide``, ``status``, ``report``, ``feedback``, ``primeRubric`` and ``setItemText``.
 ``GET  /machine/bindings/{binding}/commands/{jobId}`` polls a queued ``decide``.
 ``POST /machine/decisions`` queues one ``decide`` answering several bindings of a standing target.
 ``GET  /machine/decisions/{jobId}`` polls it and returns every requested binding's projection.
@@ -36,6 +36,7 @@ from .hosted_publications import (
     target_for,
 )
 from .journal import uuid
+from .lab_decisions import runtime_reader
 from .machine_access import MachineActor, MachineDenied, verified_caller
 from .prospectus_accounts import AccountAccessDenied
 from .publication_lab import CONTRACT, CONTRACTS, DECISION_CONTRACT, in_contract
@@ -64,7 +65,30 @@ def _text(value, name, *, required=True):
     return value
 
 
-MAXIMUM_POLICY_CHARACTERS = 200_000
+MAXIMUM_RUBRIC_CHARACTERS = 200_000
+
+
+def rubric_was_learned(runtime, account, store, run_id, output):
+    """Whether the output's live version holds a rubric that did not come from an application: one a retrain wrote.
+
+    Nothing is learned before the first adoption. A live rubric that matches no text the application handed in, the last
+    two included, counts as learned: the safe side, since a learned rubric is never replaced."""
+    state = read_state(runtime, account, run_id)
+    if not state or not state.get("current"):
+        return False
+    config = store.run(run_id)["config"]
+    row = next(row["config"] for row in config["classifiers"] if row["id"] == output)
+    try:
+        stored = runtime_reader(runtime, account, config["cyclotron_id"], output).observed_state("active")
+    except StorageMissing:
+        return False
+    if not stored:
+        return False
+    held = json.loads(stored).get("config", {}).get("rubric") or ""
+    primed = {"", row.get("seed_rubric") or "", row.get("seed_rubric_replaced") or ""}
+    return held not in primed
+
+
 RECORDERS = ("person", "agent", "automatic")
 
 
@@ -126,7 +150,7 @@ def install_machine_routes(app, runtime):
             if (
                 set(body) != keys
                 or body["contractVersion"] != contract
-                or name not in ("decide", "feedback", "setPolicy", "setItemText", *READS)
+                or name not in ("decide", "feedback", "primeRubric", "setItemText", *READS)
                 or not isinstance(body["payload"], dict)
             ):
                 raise ValueError()
@@ -158,8 +182,8 @@ def install_machine_routes(app, runtime):
             raise HTTPException(409, "publication criteria are pending")
         if name == "setItemText":
             return answer(contract, await set_item_text(account, target, binding, run, store, body["requestId"], payload))
-        if name == "setPolicy":
-            return answer(contract, await set_policy(account, target, binding, store, body["requestId"], payload))
+        if name == "primeRubric":
+            return answer(contract, await prime_rubric(account, target, binding, store, body["requestId"], payload))
         if name == "feedback":
             return answer(
                 contract,
@@ -216,18 +240,19 @@ def install_machine_routes(app, runtime):
             "itemRevision": saved["revision"],
         }
 
-    async def set_policy(account, target, binding, store, request_id, payload):
-        if set(payload) != {"output", "policy"}:
-            raise HTTPException(400, "setPolicy payload is exactly output and policy")
-        output, policy = _text(payload["output"], "output"), _text(payload["policy"], "policy")
-        if len(policy) > MAXIMUM_POLICY_CHARACTERS:
-            raise HTTPException(400, "policy is too long")
+    async def prime_rubric(account, target, binding, store, request_id, payload):
+        if set(payload) != {"output", "rubric"}:
+            raise HTTPException(400, "primeRubric payload is exactly output and rubric")
+        output, rubric = _text(payload["output"], "output"), _text(payload["rubric"], "rubric")
+        if len(rubric) > MAXIMUM_RUBRIC_CHARACTERS:
+            raise HTTPException(400, "rubric is too long")
         if output not in binding.outputs:
             raise HTTPException(403, "output is not part of this publication binding")
         try:
-            saved = await asyncio.to_thread(store.set_classifier_policy, target.run_id, output, policy)
+            learned = await asyncio.to_thread(rubric_was_learned, runtime, account, store, target.run_id, output)
+            saved = await asyncio.to_thread(store.set_classifier_seed_rubric, target.run_id, output, rubric, learned=learned)
         except StorageUncertain:
-            raise HTTPException(503, "policy outcome uncertain; retry the same request id") from None
+            raise HTTPException(503, "rubric outcome uncertain; retry the same request id") from None
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
         return {
@@ -235,8 +260,10 @@ def install_machine_routes(app, runtime):
             "accountId": account,
             "publicationId": binding.publication_id,
             "bindingRevision": binding.revision,
-            "operation": "setPolicy",
+            "operation": "primeRubric",
             "status": "saved" if saved["changed"] else "unchanged",
+            "outcome": saved["outcome"],
+            "liveDecisionsChanged": False,
             "requestId": request_id,
             "output": output,
             "revision": saved["revision"],

@@ -73,14 +73,14 @@ class Criteria:
             "question_sha256": hashlib.sha256(self.question.encode()).hexdigest(),
         }
 
-    def classifier_config(self, written_policy: str | None = None) -> dict:
-        """Exactly what ``save_classifier`` receives for this criteria, keeping the written policy a site handed in."""
+    def classifier_config(self, primed: dict | None = None) -> dict:
+        """Exactly what ``save_classifier`` receives for this criteria, keeping the starting rubric an application primed."""
         return {
             "classes": [dict(row) for row in self.labels],
             "question": self.question,
             "rubric": self.rubric,
             "criteria": self.provenance(),
-            **({"policy": written_policy} if written_policy else {}),
+            **(primed or {}),
         }
 
     @property
@@ -166,8 +166,7 @@ def plan_classifiers(store, criteria) -> list[Step]:
             steps.append(Step("save" if item.approved else "hold", item.classifier_id, None, "no live classifier yet"))
             continue
         config = live["config"]
-        written_policy = config.get("policy")
-        expected = item.classifier_config(written_policy)
+        expected = item.classifier_config(_primed_keys(config))
         if item.is_new:
             if item.approved and live["name"] == item.name and config == expected:
                 steps.append(Step("current", item.classifier_id, live["revision"]))
@@ -243,6 +242,13 @@ def plan_definition(store, criteria, steps, definition: Mapping) -> DefinitionSt
     return DefinitionStep("define", definition["id"], name, tuple(refs), settings)
 
 
+PRIMED_KEYS = ("seed_rubric", "seed_rubric_replaced", "rubric_hint")
+
+
+def _primed_keys(config):
+    return {key: config[key] for key in PRIMED_KEYS if config.get(key)}
+
+
 def apply_plan(store, criteria, steps, definition_step) -> dict:
     """Write the planned catalog changes. Idempotent, and refuses drift and unapproved criteria."""
     by_id = {c.classifier_id: c for c in criteria}
@@ -255,8 +261,8 @@ def apply_plan(store, criteria, steps, definition_step) -> dict:
         item = by_id[step.classifier_id]
         if not item.approved:
             raise ValueError(f"{item.classifier_id} is not approved")
-        written_policy = store.classifier(item.classifier_id)["config"].get("policy") if step.live_revision else None
-        row = store.save_classifier(item.classifier_id, item.name, item.classifier_config(written_policy))
+        primed = _primed_keys(store.classifier(item.classifier_id)["config"]) if step.live_revision else None
+        row = store.save_classifier(item.classifier_id, item.name, item.classifier_config(primed))
         expected = dict(definition_step.classifiers)[item.classifier_id]
         if row["revision"] != expected:
             raise ValueError(f"{item.classifier_id} saved as revision {row['revision']}, planned {expected}")

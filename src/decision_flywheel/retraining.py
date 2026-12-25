@@ -28,7 +28,6 @@ from .journal import encode
 from .lab_decisions import runtime_reader
 from .machine_access import MachineActor
 from .optimizer_agent import OptimizerAgent
-from .policy_elements import propose_policy_elements
 from .retrain_trigger import STARTING_REQUIREMENT, LiveDecision, next_requirement, retrain_due
 from .retraining_limits import (
     estimate_decision_cost,
@@ -41,6 +40,7 @@ from .retraining_limits import (
     run_seconds_from,
 )
 from .retraining_root_cause import root_causes_for_due_outputs
+from .rubric_elements import propose_rubric_elements
 from .storage_errors import StorageConflict
 from .unvoted_guard import choose_unvoted_items, unvoted_guard_from
 from .vote_examples import Vote
@@ -384,27 +384,41 @@ def definition_of(config):
     return CyclotronDefinition(config["cyclotron_id"], tuple(specs), seed=config["seed"]), rubrics
 
 
-def policies_of(config):
-    """Each output's written policy as the application last handed it in, for outputs that have one."""
-    return {row["id"]: row["config"]["policy"] for row in config["classifiers"] if str(row["config"].get("policy") or "").strip()}
+def primed_rubrics_of(config):
+    """Each output's rubric text as its application last handed it in: the starting rubric, or a hint once one was learned."""
+    texts = {}
+    for row in config["classifiers"]:
+        text = row["config"].get("rubric_hint") or row["config"].get("seed_rubric")
+        if str(text or "").strip():
+            texts[row["id"]] = text
+    return texts
 
 
-async def policy_elements_for_due_outputs(root_cause, due, policies, live):
-    """Elements proposed from each due output's policy, and a record of what was proposed or refused (never the policy)."""
+def rubric_hints_of(config):
+    """Each output's hint: rubric text handed in after a rubric had been learned, which replaces nothing."""
+    return {
+        row["id"]: row["config"]["rubric_hint"]
+        for row in config["classifiers"]
+        if str(row["config"].get("rubric_hint") or "").strip()
+    }
+
+
+async def rubric_elements_for_due_outputs(root_cause, due, rubrics, live):
+    """Elements proposed from each due output's primed rubric, and a record of what was proposed or refused (never the rubric)."""
     elements, record = {}, {}
     for output in due:
-        policy = policies.get(output)
-        if not policy:
-            record[output] = {"status": "skipped", "reason": "no policy handed in"}
+        rubric = rubrics.get(output)
+        if not rubric:
+            record[output] = {"status": "skipped", "reason": "no rubric handed in"}
             continue
         if root_cause is None:
             record[output] = {"status": "skipped", "reason": "no language model configured"}
             continue
         current = [SimpleNamespace(**task) for task in (live.get(output, {}).get("config", {}).get("tasks") or [])]
         try:
-            accepted, refused = await propose_policy_elements(root_cause.transport, policy, current)
+            accepted, refused = await propose_rubric_elements(root_cause.transport, rubric, current)
         except Exception as error:
-            print(json.dumps({"event": "policy_elements_failed", "type": type(error).__name__}), flush=True)
+            print(json.dumps({"event": "rubric_elements_failed", "type": type(error).__name__}), flush=True)
             record[output] = {"status": "failed", "type": type(error).__name__}
             continue
         elements[output] = accepted
@@ -412,12 +426,16 @@ async def policy_elements_for_due_outputs(root_cause, due, policies, live):
     return elements, record
 
 
-def rules_of(definition, rubrics, policies, live):
-    """What each site's rules say, for the language model that explains its errors: the question, rubric and policy."""
+def rules_of(definition, rubrics, live, hints=None):
+    """What each classifier's rules say, for the language model that explains its errors: the question and rubric."""
     rules = {}
     for spec in definition.classifiers:
         rubric = live.get(spec.id, {}).get("config", {}).get("rubric") or rubrics.get(spec.id, "")
-        parts = [("Question", spec.task.instructions), ("Rubric", rubric), ("Policy", policies.get(spec.id, ""))]
+        parts = [
+            ("Question", spec.task.instructions),
+            ("Rubric", rubric),
+            ("Hint from the application", (hints or {}).get(spec.id, "")),
+        ]
         rules[spec.id] = "\n\n".join(f"{name}: {text}" for name, text in parts if str(text).strip())
     return rules
 
@@ -591,9 +609,9 @@ def retrain(
                 {s.id: s for s in definition.classifiers},
                 definition.seed,
                 maximum_votes_per_output,
-                rules_of(definition, rubrics, policies_of(config), live),
+                rules_of(definition, rubrics, live, rubric_hints_of(config)),
             )
-        policy_elements, policy_record = await policy_elements_for_due_outputs(root_cause, due, policies_of(config), live)
+        rubric_elements, rubric_record = await rubric_elements_for_due_outputs(root_cause, due, primed_rubrics_of(config), live)
         plan = IterationPlan(
             identity=str(uuid4()),
             definition=definition,
@@ -604,7 +622,7 @@ def retrain(
             parent=parent,
             live=live,
             root_causes=root_causes,
-            policy_elements=policy_elements,
+            rubric_elements=rubric_elements,
             maximum_votes_per_output=maximum_votes_per_output,
             unvoted=unvoted,
             unvoted_guard=unvoted_guard,
@@ -617,10 +635,10 @@ def retrain(
             maximum_requests=maximum_requests,
             earlier_requests=progress_keeper.earlier_requests() if progress_keeper else (),
         )
-        return plan, result, root_cause_record, policy_record
+        return plan, result, root_cause_record, rubric_record
 
     with progress_keeper or nullcontext():
-        plan, result, root_cause_record, policy_record = asyncio.run(root_causes_then_learn())
+        plan, result, root_cause_record, rubric_record = asyncio.run(root_causes_then_learn())
     summary = {
         "id": plan.identity,
         "due": list(due),
@@ -630,7 +648,7 @@ def retrain(
         "reason": result.get("reason"),
         "calls": {"decision": getattr(model, "requests", None), "optimizer": getattr(transport, "calls", None)},
         "rootCauses": root_cause_record,
-        "policyElements": policy_record,
+        "rubricElements": rubric_record,
         "nearEmptyVotesSkipped": near_empty_votes_skipped,
         "votesReadAtNewerText": votes_with_newer_text,
         "estimate": cost_estimate,

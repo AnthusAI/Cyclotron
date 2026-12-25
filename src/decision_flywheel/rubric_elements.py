@@ -1,6 +1,6 @@
-"""A site's written policy turned into proposed decision elements.
+"""A rubric turned into proposed decision elements.
 
-An element is a yes/no question about the story, never the final decision. Each one must quote the policy sentence it
+An element is a yes/no question about the item, never the final decision. Each one must quote the rubric sentence it
 comes from, so a proposal can be traced to its rule and a made-up rule can be refused. The element test decides
 which proposed elements stay; this only proposes.
 """
@@ -15,20 +15,20 @@ MINIMUM_INSTRUCTION_CHARACTERS = 20
 MAXIMUM_INSTRUCTION_CHARACTERS = 400
 EXPECTED_DIRECTIONS = ("include", "exclude", "unsure")
 
-POLICY_ELEMENT_SYSTEM = (
-    "You turn a publication's written policy into decision elements for a classifier. An element is one yes/no "
-    "question about a story that a reader could answer from the story alone, such as whether it is a launch "
+RUBRIC_ELEMENT_SYSTEM = (
+    "You turn the written rubric of a classifier into decision elements for it. An element is one yes/no "
+    "question about an item that a reader could answer from the item alone, such as whether it is a launch "
     "announcement. Never ask for the final decision, and never use the words relevant, should, include or exclude. "
     "For every element give: name (lowercase words joined by hyphens), instructions (the question, ending with a "
-    "question mark), quote (one sentence copied exactly from the policy that the element comes from) and leans "
+    "question mark), quote (one sentence copied exactly from the rubric that the element comes from) and leans "
     "(include, exclude or unsure: which way a yes answer is expected to push the decision). "
-    "Propose an element for every rule the policy states, and only for rules the policy states. "
+    "Propose an element for every rule the rubric states, and only for rules the rubric states. "
     'Reply with one JSON object: {"elements": [{"name": "...", "instructions": "...", "quote": "...", "leans": "..."}]}.'
 )
 
 
 @dataclass(frozen=True)
-class PolicyElement:
+class RubricElement:
     name: str
     instructions: str
     quote: str
@@ -42,7 +42,7 @@ def _squeezed(text):
     return " ".join(str(text).split()).lower()
 
 
-def refusal_reason(row, policy, taken_names, taken_instructions):
+def refusal_reason(row, rubric, taken_names, taken_instructions):
     if not isinstance(row, dict):
         return "not an object"
     name, instructions = str(row.get("name", "")).strip(), str(row.get("instructions", "")).strip()
@@ -55,8 +55,8 @@ def refusal_reason(row, policy, taken_names, taken_instructions):
         return "the instructions are not a question of a sensible length"
     if FINAL_DECISION_WORDS.search(instructions):
         return "the instructions ask for the final decision"
-    if not quote or _squeezed(quote) not in _squeezed(policy):
-        return "the quote is not a sentence of the policy"
+    if not quote or _squeezed(quote) not in _squeezed(rubric):
+        return "the quote is not a sentence of the rubric"
     if leans not in EXPECTED_DIRECTIONS:
         return "leans is not include, exclude or unsure"
     if name in taken_names or _squeezed(instructions) in taken_instructions:
@@ -64,22 +64,22 @@ def refusal_reason(row, policy, taken_names, taken_instructions):
     return None
 
 
-async def propose_policy_elements(transport, policy, existing_tasks=()):
-    """-> (accepted PolicyElements, [{"name", "reason"}] refused). The policy is the site's text, handed in at each retrain."""
-    if not policy or not str(policy).strip():
+async def propose_rubric_elements(transport, rubric, existing_tasks=()):
+    """-> (accepted RubricElements, [{"name", "reason"}] refused). The rubric is an output's written rules, handed in by its application."""
+    if not rubric or not str(rubric).strip():
         return (), []
-    messages = [{"role": "system", "content": POLICY_ELEMENT_SYSTEM}, {"role": "user", "content": str(policy)}]
+    messages = [{"role": "system", "content": RUBRIC_ELEMENT_SYSTEM}, {"role": "user", "content": str(rubric)}]
     reply = await transport.acomplete(messages)
     rows = json.loads(reply.content).get("elements", [])
     taken_names = {task.name for task in existing_tasks}
     taken_instructions = {_squeezed(task.instructions) for task in existing_tasks}
     accepted, refused = [], []
     for row in rows:
-        reason = refusal_reason(row, policy, taken_names, taken_instructions)
+        reason = refusal_reason(row, rubric, taken_names, taken_instructions)
         if reason is not None:
             refused.append({"name": str(row.get("name", "")) if isinstance(row, dict) else "", "reason": reason})
             continue
-        element = PolicyElement(row["name"].strip(), row["instructions"].strip(), row["quote"].strip(), row["leans"].strip())
+        element = RubricElement(row["name"].strip(), row["instructions"].strip(), row["quote"].strip(), row["leans"].strip())
         accepted.append(element)
         taken_names.add(element.name)
         taken_instructions.add(_squeezed(element.instructions))

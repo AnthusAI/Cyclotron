@@ -37,7 +37,7 @@ class IterationPlan:
     parent: str | None = None  # The id of the iteration the live store decides with, or None before the first.
     live: dict = field(default_factory=dict)  # Each output's live version as stored, so learning starts exactly there.
     root_causes: dict = field(default_factory=dict)  # Each due output's topics of why decisions and votes differ.
-    policy_elements: dict = field(default_factory=dict)  # Each output's elements proposed from its written policy.
+    rubric_elements: dict = field(default_factory=dict)  # Each output's elements proposed from its written rubric.
     maximum_votes_per_output: int | None = None  # A ceiling on the votes one site's iteration uses; None uses them all.
     unvoted: tuple = ()  # Recent items nobody voted on, decided by the live and the new versions to see what moves.
     unvoted_guard: object = None  # The limits on how far those answers may move; None measures without refusing.
@@ -108,7 +108,7 @@ async def _learn_site(
     root_causes=None,
     maximum_votes=None,
     candidates=None,
-    policy_elements=(),
+    rubric_elements=(),
 ):
     """One due site's whole iteration. Returns its votes if accepted, or None with the version left as it was.
 
@@ -152,7 +152,7 @@ async def _learn_site(
         "tasks": (elements.get("proposal") or {}).get("tasks", [t.__dict__ for t in incoming.config.tasks]),
     }
     named_already = {task["name"] for task in proposal["tasks"]}
-    proposal["tasks"] = [*proposal["tasks"], *(e.as_task() for e in policy_elements if e.name not in named_already)]
+    proposal["tasks"] = [*proposal["tasks"], *(e.as_task() for e in rubric_elements if e.name not in named_already)]
     fit_pool = _examples(base, rows)
     config = incoming.config.apply({**proposal, "example_ids": [row.item.id for row in fit_pool]}, fit_pool)
     pools[output] = fit_pool
@@ -180,9 +180,9 @@ async def _learn_site(
             task.name for task in incoming.config.tasks if task.name not in {t["name"] for t in proposal["tasks"]}
         ],
         "agreementByContent": agreement_by_content_groups,
-        "policyElements": [
+        "rubricElements": [
             {"name": e.name, "leans": e.leans, "kept": element_selection.verdicts.get(e.name, {}).get("kept", False)}
-            for e in policy_elements
+            for e in rubric_elements
         ],
         "rationale": {
             "rubric": (rubric.get("proposal") or {}).get("rationale"),
@@ -301,7 +301,7 @@ async def learn_iteration(plan: IterationPlan, model, optimizer, directory, maxi
                     plan.root_causes.get(output),
                     plan.maximum_votes_per_output,
                     candidates,
-                    plan.policy_elements.get(output, ()),
+                    plan.rubric_elements.get(output, ()),
                 )
                 if rows is not None:
                     adopted[output] = rows
