@@ -1,5 +1,12 @@
 # Cyclotron — Decision Flywheel
 
+> **What Cyclotron is, and what it is not.** Cyclotron is a general classification and decision engine. It
+> decides about items (a story, an email, an inbound lead) and learns from people's reviews. It knows nothing
+> about any one domain. Papyrus, a semi-automated newsroom, is one
+> application that calls Cyclotron, and only one example of how to use it. Everything specific to news belongs in
+> Papyrus's adapter, never in the engine, its prompts or its lab. The design is
+> [docs/general-decision-engine.md](docs/general-decision-engine.md).
+
 **Cyclotron is a self-aligning decision model harness.** It wraps a decision
 model such as Jev with the parts that turn human feedback into an auditable,
 improvable classifier.
