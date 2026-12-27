@@ -407,6 +407,17 @@ def results_lake_for(journal):
     raise ValueError("an S3 or file payload adapter is required for the job-results lake")
 
 
+FEEDBACK_FIELD_NAMES = {
+    "classifier_id": "output",
+    "classifier_revision": "classifierRevision",
+    "list_id": "itemList",
+    "item_id": "itemId",
+    "item_revision": "itemRevision",
+    "label": "label",
+    "comment": "comment",
+}
+
+
 @dataclass(frozen=True)
 class ResultsConverted:
     originals: list  # (job id, run id, status, raw text) in the order the records were written
@@ -1497,8 +1508,9 @@ class S3ConsoleStorage:
             )
             old = self._label(value, request_id)
             if old:
-                if any(old[k] != v for k, v in fields.items()):
-                    raise ValueError("feedback identity has different content")
+                differing = [FEEDBACK_FIELD_NAMES[key] for key, wanted in fields.items() if old[key] != wanted]
+                if differing:
+                    raise ValueError("feedback identity has different content (differs in: " + ", ".join(differing) + ")")
                 return clean(old)
             return clean(insert(value, "item_feedback", dict(sequence=0, request_id=request_id, **fields, created_at=created)))
 
