@@ -329,9 +329,9 @@ def test_feedback_records_one_idempotent_human_label_with_provenance_and_trigger
             assert value["asserted"] == {"machine": ROLE, "editor": {"site": "anth-us", "subject": "editor-17"}}
             repeat = await http.post(url, json=body("feedback", feedback_payload(), "fb-req-0001"))
             assert repeat.status_code == 200
-            assert (
-                await http.post(url, json=body("feedback", feedback_payload(label="exclude"), "fb-req-0001"))
-            ).status_code == 409
+            changed_label = await http.post(url, json=body("feedback", feedback_payload(label="exclude"), "fb-req-0001"))
+            assert changed_label.status_code == 409
+            assert "differs in: label" in changed_label.text
             # Scoped to this binding's outputs and to submitted sources, with valid labels only.
             assert (
                 await http.post(url, json=body("feedback", feedback_payload(output="beta"), "fb-req-0002"))

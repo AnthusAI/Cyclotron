@@ -691,6 +691,16 @@ def test_the_bytes_a_decision_writes_do_not_depend_on_how_many_labels_exist_or_h
         assert abs(other[2] - base[2]) < 64  # the same bytes, give or take the digits of a counter
 
 
+def test_a_refused_vote_names_the_fields_that_differ_and_never_their_text():
+    s, _ = labelled(3, 10)
+    with pytest.raises(ValueError) as label_and_comment:
+        s.label_item("topic", 1, "priming", "p0", 1, "sport", "A secret comment", "label-0")
+    assert str(label_and_comment.value) == "feedback identity has different content (differs in: label, comment)"
+    with pytest.raises(ValueError) as another_item:
+        s.label_item("topic", 1, "priming", "p1", 1, "science", "Because", "label-0")
+    assert str(another_item.value) == "feedback identity has different content (differs in: itemId)"
+
+
 def test_labels_keep_their_latest_active_value_retractions_and_request_ids_after_leaving_the_head():
     s, _ = labelled(3, 10)
     s.label_item("topic", 1, "priming", "p0", 1, "sport", "Changed my mind", "label-0-again")
