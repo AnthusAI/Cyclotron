@@ -7,6 +7,7 @@ from .request_composition import DECISION_REQUEST_BYTES
 DECISION_INPUT_DOLLARS_PER_MILLION_TOKENS = 0.042
 BYTES_PER_TOKEN = 4
 REQUESTS_PER_VOTE_FOR_A_DUE_OUTPUT = 5
+REQUESTS_PER_VOTE_FOR_A_DUE_OUTPUT_WITHOUT_TRIALS = 3
 REQUESTS_PER_VOTE_FOR_A_SIBLING = 2
 
 
@@ -14,16 +15,19 @@ class EstimatedCostOverTheCap(RuntimeError):
     pass
 
 
-def estimate_decision_cost(due, votes_per_output, maximum_votes_per_output=None, unvoted_items=0):
+def estimate_decision_cost(due, votes_per_output, maximum_votes_per_output=None, unvoted_items=0, optimizer_trials=True):
     """The most the decision requests of one retrain can cost, from vote counts and the largest request size.
 
     A due output's votes are answered about five times over (scoring the live version, the optimizer's trials, the
-    fits, scoring the candidate), a sibling's twice. Each unvoted item is decided twice for every output (the live version
+    fits, scoring the candidate; three when the optimizer scores no trial), a sibling's twice. Each unvoted item is decided twice for every output (the live version
     and the new one). Every request is taken at its largest, so this is a ceiling."""
     requests = 0
     for output, votes in votes_per_output.items():
         used = len(votes) if maximum_votes_per_output is None else min(len(votes), maximum_votes_per_output)
-        requests += used * (REQUESTS_PER_VOTE_FOR_A_DUE_OUTPUT if output in due else REQUESTS_PER_VOTE_FOR_A_SIBLING)
+        due_requests = (
+            REQUESTS_PER_VOTE_FOR_A_DUE_OUTPUT if optimizer_trials else REQUESTS_PER_VOTE_FOR_A_DUE_OUTPUT_WITHOUT_TRIALS
+        )
+        requests += used * (due_requests if output in due else REQUESTS_PER_VOTE_FOR_A_SIBLING)
     requests += unvoted_items * len(votes_per_output) * 2
     tokens_per_request = DECISION_REQUEST_BYTES // BYTES_PER_TOKEN
     return {
@@ -73,3 +77,8 @@ def hours_since_the_last_task(state, now):
     """Hours from the end of the newest finished task in the history to ``now`` (epoch seconds), or None before any."""
     stamps = [datetime.fromisoformat(row["at"]).timestamp() for row in state.get("history", []) if row.get("at")]
     return (now - max(stamps)) / 3600 if stamps else None
+
+
+def optimizer_trials_from(environment):
+    """``CYCLOTRON_RETRAIN_OPTIMIZER_TRIALS``: on unless set to 0, false, no or off, which proposes without scoring trials."""
+    return environment.get("CYCLOTRON_RETRAIN_OPTIMIZER_TRIALS", "").strip().lower() not in ("0", "false", "no", "off")

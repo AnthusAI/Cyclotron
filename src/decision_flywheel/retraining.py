@@ -35,12 +35,14 @@ from .retraining_limits import (
     maximum_dollars_from,
     minimum_hours_between_from,
     minimum_new_disagreements_from,
+    optimizer_trials_from,
     refuse_when_over_the_cap,
     report_only_from,
     run_seconds_from,
 )
 from .retraining_root_cause import root_causes_for_due_outputs
 from .rubric_elements import propose_rubric_elements
+from .sibling_rule import sibling_rule_from
 from .storage_errors import StorageConflict
 from .unvoted_guard import choose_unvoted_items, unvoted_guard_from
 from .vote_examples import Vote
@@ -403,8 +405,18 @@ def rubric_hints_of(config):
     }
 
 
-async def rubric_elements_for_due_outputs(root_cause, due, rubrics, live):
-    """Elements proposed from each due output's primed rubric, and a record of what was proposed or refused (never the rubric)."""
+MOST_CAUSES_OFFERED_FOR_ELEMENTS = 8
+
+
+def causes_of_error_for(root_causes, output):
+    """One sentence for each of an output's most common causes of error, or none when the step did not run for it."""
+    topics = (root_causes or {}).get(output, {}).get("topics", [])
+    ranked = sorted(topics, key=lambda topic: -topic["count"])[:MOST_CAUSES_OFFERED_FOR_ELEMENTS]
+    return tuple(f"{topic['label']}: {topic['cause']}" for topic in ranked)
+
+
+async def rubric_elements_for_due_outputs(root_cause, due, rubrics, live, root_causes=None):
+    """Elements proposed from each due output's primed rubric and its causes of error, and a record of what was proposed or refused."""
     elements, record = {}, {}
     for output in due:
         rubric = rubrics.get(output)
@@ -416,7 +428,9 @@ async def rubric_elements_for_due_outputs(root_cause, due, rubrics, live):
             continue
         current = [SimpleNamespace(**task) for task in (live.get(output, {}).get("config", {}).get("tasks") or [])]
         try:
-            accepted, refused = await propose_rubric_elements(root_cause.transport, rubric, current)
+            accepted, refused = await propose_rubric_elements(
+                root_cause.transport, rubric, current, causes_of_error_for(root_causes, output)
+            )
         except Exception as error:
             print(json.dumps({"event": "rubric_elements_failed", "type": type(error).__name__}), flush=True)
             record[output] = {"status": "failed", "type": type(error).__name__}
@@ -565,6 +579,8 @@ def retrain(
     progress_keeper=None,
     unvoted_guard=None,
     report_only=False,
+    sibling_rule=None,
+    optimizer_trials=True,
 ):
     """One task's whole job. Writes the result to the state, including when nothing was accepted."""
     store = runtime.console(target.account_id)
@@ -585,7 +601,7 @@ def retrain(
     if near_empty_votes_skipped:
         due = tuple(output for output in due if votes.get(output))
     unvoted = unvoted_items_for(store, config, votes, definition, unvoted_guard)
-    cost_estimate = estimate_decision_cost(due, votes, maximum_votes_per_output, len(unvoted))
+    cost_estimate = estimate_decision_cost(due, votes, maximum_votes_per_output, len(unvoted), optimizer_trials)
     print(
         json.dumps({"event": "retraining_estimate", "due": list(due), **cost_estimate, "maximumDollars": maximum_dollars}),
         flush=True,
@@ -611,7 +627,9 @@ def retrain(
                 maximum_votes_per_output,
                 rules_of(definition, rubrics, live, rubric_hints_of(config)),
             )
-        rubric_elements, rubric_record = await rubric_elements_for_due_outputs(root_cause, due, primed_rubrics_of(config), live)
+        rubric_elements, rubric_record = await rubric_elements_for_due_outputs(
+            root_cause, due, primed_rubrics_of(config), live, root_causes
+        )
         plan = IterationPlan(
             identity=str(uuid4()),
             definition=definition,
@@ -626,6 +644,8 @@ def retrain(
             maximum_votes_per_output=maximum_votes_per_output,
             unvoted=unvoted,
             unvoted_guard=unvoted_guard,
+            sibling_rule=sibling_rule,
+            optimizer_trials=optimizer_trials,
         )
         result = await learn_iteration(
             plan,
@@ -892,6 +912,8 @@ def main():
                 maximum_dollars=maximum_dollars_from(os.environ),
                 unvoted_guard=unvoted_guard_from(os.environ),
                 report_only=report_only_from(os.environ),
+                sibling_rule=sibling_rule_from(os.environ),
+                optimizer_trials=optimizer_trials_from(os.environ),
                 progress_keeper=keeper,
             )
 

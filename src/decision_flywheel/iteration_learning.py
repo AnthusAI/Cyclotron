@@ -17,10 +17,11 @@ from .candidate_fitting import fit_candidate
 from .element_selection import select_elements
 from .embedded_cyclotron import Cyclotron
 from .flywheel import FittedClassifier, _normalized_text, _restore, development_assignment
-from .iteration_acceptance import accept_iteration, agreement_by_content, refuse_when_a_group_lost
+from .iteration_acceptance import accept_iteration, agreement_by_content, majority_baseline, refuse_when_a_group_lost
 from .iteration_transfer import iteration_record
 from .models import Item
 from .priming_context import decode_priming
+from .sibling_rule import SiblingRule, judge_site
 from .staged_optimization import optimize_stage
 from .unvoted_guard import UnvotedGuard, compare_unvoted
 from .vote_examples import labeled_examples, split_votes
@@ -41,6 +42,8 @@ class IterationPlan:
     maximum_votes_per_output: int | None = None  # A ceiling on the votes one site's iteration uses; None uses them all.
     unvoted: tuple = ()  # Recent items nobody voted on, decided by the live and the new versions to see what moves.
     unvoted_guard: object = None  # The limits on how far those answers may move; None measures without refusing.
+    sibling_rule: object = None  # How much worse a site that was not taught may become; None is today's rule.
+    optimizer_trials: bool = True  # False proposes from the rubric and the causes of error and scores no trial on development.
 
 
 def _bind(engine, pools):
@@ -109,6 +112,7 @@ async def _learn_site(
     maximum_votes=None,
     candidates=None,
     rubric_elements=(),
+    optimizer_trials=True,
 ):
     """One due site's whole iteration. Returns its votes if accepted, or None with the version left as it was.
 
@@ -144,9 +148,11 @@ async def _learn_site(
     )
     scoring = tuple(Item(row.item.id, dict(row.item.values)) for row in scored)
     stage = dict(protected=scoring, propensities={row.item.id: 1.0 for row in training}, min_development_per_class=1)
-    rubric = await optimize_stage(wheel, "rubric", training, development, **stage)
-    _bind(engine, pools)
-    elements = await optimize_stage(wheel, "questions", training, development, train_after_questions=False, **stage)
+    rubric, elements = {}, {}
+    if optimizer_trials:
+        rubric = await optimize_stage(wheel, "rubric", training, development, **stage)
+        _bind(engine, pools)
+        elements = await optimize_stage(wheel, "questions", training, development, train_after_questions=False, **stage)
     proposal = {
         "rubric": (rubric.get("proposal") or {}).get("rubric", incoming.config.rubric),
         "tasks": (elements.get("proposal") or {}).get("tasks", [t.__dict__ for t in incoming.config.tasks]),
@@ -180,6 +186,8 @@ async def _learn_site(
             task.name for task in incoming.config.tasks if task.name not in {t["name"] for t in proposal["tasks"]}
         ],
         "agreementByContent": agreement_by_content_groups,
+        "baseline": majority_baseline(evaluation, before, after),
+        "optimizerTrials": optimizer_trials,
         "rubricElements": [
             {"name": e.name, "leans": e.leans, "kept": element_selection.verdicts.get(e.name, {}).get("kept", False)}
             for e in rubric_elements
@@ -208,7 +216,7 @@ async def _learn_site(
     return labeled_examples(votes)
 
 
-async def _recheck_earlier_outputs(engine, pools, adopted, candidates, now, report):
+async def _recheck_earlier_outputs(engine, pools, adopted, candidates, now, report, sibling_rule):
     """Outputs adopted before the last one were judged without it. Judge each again, with the later versions in the request.
 
     Outputs share one decision request, so a later output's new rubric, questions and examples change what an earlier one
@@ -227,7 +235,7 @@ async def _recheck_earlier_outputs(engine, pools, adopted, candidates, now, repo
         finally:
             pools[output] = final_pool
             _bind(engine, pools)
-        verdict = accept_iteration(info["evaluation"], info["before"], after, total_votes=0)
+        verdict = judge_site(accept_iteration(info["evaluation"], info["before"], after, total_votes=0), sibling_rule)
         report[output]["jointCheck"] = verdict
         if not verdict["accepted"]:
             worse[output] = verdict
@@ -257,6 +265,7 @@ async def learn_iteration(plan: IterationPlan, model, optimizer, directory, maxi
         max_requests=maximum_requests,
     )
     report, adopted, siblings = {}, {}, {}
+    sibling_rule = plan.sibling_rule or SiblingRule()
     now = datetime.now(timezone.utc)
     try:
         if earlier_requests:
@@ -302,12 +311,13 @@ async def learn_iteration(plan: IterationPlan, model, optimizer, directory, maxi
                     plan.maximum_votes_per_output,
                     candidates,
                     plan.rubric_elements.get(output, ()),
+                    plan.optimizer_trials,
                 )
                 if rows is not None:
                     adopted[output] = rows
             if not adopted:
                 return {"record": None, "report": report}
-            worse_together = await _recheck_earlier_outputs(engine, pools, adopted, candidates, now, report)
+            worse_together = await _recheck_earlier_outputs(engine, pools, adopted, candidates, now, report, sibling_rule)
             if worse_together:
                 return {
                     "record": None,
@@ -320,7 +330,7 @@ async def learn_iteration(plan: IterationPlan, model, optimizer, directory, maxi
                 wheel = engine.wheels[output]
                 votes = sibling_votes[output]
                 after = await _labels(wheel, wheel.active, labeled_examples(votes), pools[output], now)
-                siblings[output] = accept_iteration(votes, labels, after, total_votes=0)
+                siblings[output] = judge_site(accept_iteration(votes, labels, after, total_votes=0), sibling_rule)
             harmed = sorted(output for output, row in siblings.items() if not row["accepted"])
             if harmed:
                 return {"record": None, "report": report, "siblings": siblings, "reason": f"significantly worse for {harmed}"}

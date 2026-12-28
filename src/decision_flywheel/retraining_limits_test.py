@@ -51,3 +51,18 @@ def test_a_new_task_waits_the_minimum_hours_after_the_last_one_ended(monkeypatch
     assert may_start(state, ended + 24 * 3600)
     monkeypatch.delenv("CYCLOTRON_RETRAIN_MINIMUM_HOURS_BETWEEN")
     assert may_start(state, ended + 60)
+
+
+def test_optimizer_trials_are_on_unless_the_environment_turns_them_off():
+    from .retraining_limits import optimizer_trials_from
+
+    assert optimizer_trials_from({}) is True
+    assert optimizer_trials_from({"CYCLOTRON_RETRAIN_OPTIMIZER_TRIALS": "1"}) is True
+    for off in ("0", "false", "No", "off"):
+        assert optimizer_trials_from({"CYCLOTRON_RETRAIN_OPTIMIZER_TRIALS": off}) is False
+
+
+def test_without_optimizer_trials_a_due_output_counts_three_requests_a_vote_instead_of_five():
+    votes = {"a": list(range(100)), "b": list(range(40))}
+    assert estimate_decision_cost({"a"}, votes)["requests"] == 100 * 5 + 40 * 2
+    assert estimate_decision_cost({"a"}, votes, optimizer_trials=False)["requests"] == 100 * 3 + 40 * 2
