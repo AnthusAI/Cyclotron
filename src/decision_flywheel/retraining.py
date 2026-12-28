@@ -31,6 +31,7 @@ from .optimizer_agent import OptimizerAgent
 from .retrain_trigger import STARTING_REQUIREMENT, LiveDecision, next_requirement, retrain_due
 from .retraining_limits import (
     estimate_decision_cost,
+    final_refit_from,
     hours_since_the_last_task,
     maximum_dollars_from,
     minimum_hours_between_from,
@@ -39,6 +40,7 @@ from .retraining_limits import (
     refuse_when_over_the_cap,
     report_only_from,
     run_seconds_from,
+    together_from,
 )
 from .retraining_root_cause import root_causes_for_due_outputs
 from .rubric_elements import propose_rubric_elements
@@ -581,10 +583,14 @@ def retrain(
     report_only=False,
     sibling_rule=None,
     optimizer_trials=True,
+    together=False,
+    final_refit=True,
 ):
     """One task's whole job. Writes the result to the state, including when nothing was accepted."""
     store = runtime.console(target.account_id)
     config = store.run(target.run_id)["config"]
+    if together and optimizer_trials:
+        raise ValueError("teaching every output together needs the optimizer trials off")
     state = RetrainingState(runtime, target.account_id, target.run_id)
     current = state.read().value
     decisions = due_outputs(current)
@@ -601,7 +607,9 @@ def retrain(
     if near_empty_votes_skipped:
         due = tuple(output for output in due if votes.get(output))
     unvoted = unvoted_items_for(store, config, votes, definition, unvoted_guard)
-    cost_estimate = estimate_decision_cost(due, votes, maximum_votes_per_output, len(unvoted), optimizer_trials)
+    cost_estimate = estimate_decision_cost(
+        due, votes, maximum_votes_per_output, len(unvoted), optimizer_trials, together, final_refit
+    )
     print(
         json.dumps({"event": "retraining_estimate", "due": list(due), **cost_estimate, "maximumDollars": maximum_dollars}),
         flush=True,
@@ -646,6 +654,8 @@ def retrain(
             unvoted_guard=unvoted_guard,
             sibling_rule=sibling_rule,
             optimizer_trials=optimizer_trials,
+            together=together,
+            final_refit=final_refit,
         )
         result = await learn_iteration(
             plan,
@@ -914,6 +924,8 @@ def main():
                 report_only=report_only_from(os.environ),
                 sibling_rule=sibling_rule_from(os.environ),
                 optimizer_trials=optimizer_trials_from(os.environ),
+                together=together_from(os.environ),
+                final_refit=final_refit_from(os.environ),
                 progress_keeper=keeper,
             )
 

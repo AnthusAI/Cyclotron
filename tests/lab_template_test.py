@@ -11,7 +11,11 @@ check = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(check)
 
 
-REVIEWED_PENDING_PATHS: list[str] = []
+REVIEWED_PENDING_PATHS: list[str] = [
+    "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+    "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+    "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+]
 VERIFIER_ARN = {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cyclotron-lab-verifier"}
 
 
@@ -285,3 +289,6 @@ def test_the_retraining_task_always_carries_its_limits():
     assert settings["CYCLOTRON_RETRAIN_UNVOTED_SAMPLE"] == "300"
     assert settings["CYCLOTRON_RETRAIN_MAXIMUM_LABEL_SHARE_SHIFT"] == "0.15"
     assert settings["CYCLOTRON_RETRAIN_MAXIMUM_FLIP_RATE"] == "0.35"
+    assert settings["CYCLOTRON_RETRAIN_OPTIMIZER_TRIALS"] == "0"
+    assert settings["CYCLOTRON_RETRAIN_TOGETHER"] == "1"
+    assert settings["CYCLOTRON_RETRAIN_FINAL_REFIT"] == "0"

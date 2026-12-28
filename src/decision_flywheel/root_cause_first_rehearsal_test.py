@@ -6,6 +6,8 @@ then puts the replaced versions back and checks the live decisions went back wit
 
 import asyncio
 
+import pytest
+
 from .embedded_cyclotron import Cyclotron
 from .embedded_cyclotron_test import item
 from .iteration_learning import learn_iteration
@@ -39,13 +41,15 @@ class WatchedModel(ModelThatSeesTheLaunchCue):
         return await super().classify_many(configs, target, training, **kwargs)
 
 
-def teaching_every_site_together():
+def teaching_every_site_together(together=False, final_refit=True):
     return plan(
         votes={output: votes_with_a_hidden_launch_rule(160, output) for output in RUBRICS},
         due=tuple(RUBRICS),
         rubrics=dict(RUBRICS),
         rubric_elements={output: (element,) for output, element in LAUNCH_ELEMENT_FOR.items()},
         optimizer_trials=False,
+        together=together,
+        final_refit=final_refit,
     )
 
 
@@ -53,10 +57,15 @@ def last_prediction(live, output):
     return live.wheels[output].events_of(("prediction",))[-1]
 
 
-def test_every_site_is_taught_without_a_trial_then_decides_with_what_it_learned_and_goes_back_after_a_revert(tmp_path):
+@pytest.mark.parametrize("together,final_refit", [(False, True), (True, True), (True, False)])
+def test_every_site_is_taught_without_a_trial_then_decides_with_what_it_learned_and_goes_back_after_a_revert(
+    tmp_path, together, final_refit
+):
     Luna.calls = 0
     result = asyncio.run(
-        learn_iteration(teaching_every_site_together(), ModelThatSeesTheLaunchCue(), OptimizerAgent(Luna()), tmp_path)
+        learn_iteration(
+            teaching_every_site_together(together, final_refit), ModelThatSeesTheLaunchCue(), OptimizerAgent(Luna()), tmp_path
+        )
     )
     assert Luna.calls == 0
     assert set(result["record"]["versions"]) == set(RUBRICS)

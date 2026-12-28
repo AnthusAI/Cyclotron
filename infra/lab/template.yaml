@@ -1092,6 +1092,12 @@ Resources:
           Value: '0.15'
         - Name: CYCLOTRON_RETRAIN_UNVOTED_SAMPLE
           Value: '300'
+        - Name: CYCLOTRON_RETRAIN_OPTIMIZER_TRIALS
+          Value: '0'
+        - Name: CYCLOTRON_RETRAIN_TOGETHER
+          Value: '1'
+        - Name: CYCLOTRON_RETRAIN_FINAL_REFIT
+          Value: '0'
   RetrainingCheckSchedule:
     Type: AWS::Events::Rule
     Properties:

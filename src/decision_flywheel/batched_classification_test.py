@@ -201,3 +201,19 @@ def test_a_target_without_context_makes_the_request_it_always_made():
     plain, _ = batch_request({"a": ClassifierConfig(task)}, target, {"a": []})
     declared, _ = batch_request({"a": ClassifierConfig(task, context_field=None)}, target, {"a": []})
     assert plain == declared
+
+
+def decision_instructions(rubric):
+    from .batched_classification import batch_request
+
+    task = DecisionTask("relevance", ("include", "exclude"), "Include it?")
+    request, _ = batch_request({"site": ClassifierConfig(task, rubric=rubric)}, Item("target", {"text": "Target"}), {"site": []})
+    return next(iter(request["questions"].values()))["instructions"]
+
+
+def test_a_decision_with_a_rubric_is_told_the_rubric_wins_over_the_question_and_one_without_is_unchanged():
+    from .batched_classification import RUBRIC_WINS_OVER_QUESTION
+
+    assert RUBRIC_WINS_OVER_QUESTION.strip() in decision_instructions("Only count shipped things.")
+    assert RUBRIC_WINS_OVER_QUESTION.strip() not in decision_instructions("")
+    assert RUBRIC_WINS_OVER_QUESTION.strip() not in decision_instructions("   ")

@@ -1,4 +1,29 @@
 {
   "description": "Reviewed changes the next deploy makes beyond infra/lab/deployed-template.snapshot.json. JSON Pointer add and remove operations; see pending-changes.md. Empty the list when the snapshot is refreshed after a deploy.",
-  "operations": []
+  "operations": [
+    {
+      "op": "add",
+      "path": "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+      "value": {
+        "Name": "CYCLOTRON_RETRAIN_OPTIMIZER_TRIALS",
+        "Value": "0"
+      }
+    },
+    {
+      "op": "add",
+      "path": "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+      "value": {
+        "Name": "CYCLOTRON_RETRAIN_TOGETHER",
+        "Value": "1"
+      }
+    },
+    {
+      "op": "add",
+      "path": "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+      "value": {
+        "Name": "CYCLOTRON_RETRAIN_FINAL_REFIT",
+        "Value": "0"
+      }
+    }
+  ]
 }
