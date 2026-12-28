@@ -17,10 +17,11 @@ from .candidate_fitting import fit_candidate
 from .element_selection import select_elements
 from .embedded_cyclotron import Cyclotron
 from .flywheel import FittedClassifier, _normalized_text, _restore, development_assignment
-from .iteration_acceptance import accept_iteration, agreement_by_content, refuse_when_a_group_lost
+from .iteration_acceptance import accept_iteration, agreement_by_content, majority_baseline, refuse_when_a_group_lost
 from .iteration_transfer import iteration_record
 from .models import Item
 from .priming_context import decode_priming
+from .sibling_rule import SiblingRule, judge_site
 from .staged_optimization import optimize_stage
 from .unvoted_guard import UnvotedGuard, compare_unvoted
 from .vote_examples import labeled_examples, split_votes
@@ -41,6 +42,12 @@ class IterationPlan:
     maximum_votes_per_output: int | None = None  # A ceiling on the votes one site's iteration uses; None uses them all.
     unvoted: tuple = ()  # Recent items nobody voted on, decided by the live and the new versions to see what moves.
     unvoted_guard: object = None  # The limits on how far those answers may move; None measures without refusing.
+    sibling_rule: object = None  # How much worse a site that was not taught may become; None is today's rule.
+    optimizer_trials: bool = True  # False proposes from the rubric and the causes of error and scores no trial on development.
+    together: bool = False  # True teaches every due site in one pass under one shared request, and adopts all of them or none.
+    final_refit: bool = (
+        True  # False adopts exactly the version that was scored, fitted on the examples without the evaluation votes.
+    )
 
 
 def _bind(engine, pools):
@@ -109,6 +116,7 @@ async def _learn_site(
     maximum_votes=None,
     candidates=None,
     rubric_elements=(),
+    optimizer_trials=True,
 ):
     """One due site's whole iteration. Returns its votes if accepted, or None with the version left as it was.
 
@@ -144,9 +152,11 @@ async def _learn_site(
     )
     scoring = tuple(Item(row.item.id, dict(row.item.values)) for row in scored)
     stage = dict(protected=scoring, propensities={row.item.id: 1.0 for row in training}, min_development_per_class=1)
-    rubric = await optimize_stage(wheel, "rubric", training, development, **stage)
-    _bind(engine, pools)
-    elements = await optimize_stage(wheel, "questions", training, development, train_after_questions=False, **stage)
+    rubric, elements = {}, {}
+    if optimizer_trials:
+        rubric = await optimize_stage(wheel, "rubric", training, development, **stage)
+        _bind(engine, pools)
+        elements = await optimize_stage(wheel, "questions", training, development, train_after_questions=False, **stage)
     proposal = {
         "rubric": (rubric.get("proposal") or {}).get("rubric", incoming.config.rubric),
         "tasks": (elements.get("proposal") or {}).get("tasks", [t.__dict__ for t in incoming.config.tasks]),
@@ -180,6 +190,8 @@ async def _learn_site(
             task.name for task in incoming.config.tasks if task.name not in {t["name"] for t in proposal["tasks"]}
         ],
         "agreementByContent": agreement_by_content_groups,
+        "baseline": majority_baseline(evaluation, before, after),
+        "optimizerTrials": optimizer_trials,
         "rubricElements": [
             {"name": e.name, "leans": e.leans, "kept": element_selection.verdicts.get(e.name, {}).get("kept", False)}
             for e in rubric_elements
@@ -208,7 +220,149 @@ async def _learn_site(
     return labeled_examples(votes)
 
 
-async def _recheck_earlier_outputs(engine, pools, adopted, candidates, now, report):
+async def _learn_sites_together(engine, pools, plan, incoming, now, report):
+    """Every due site's candidate is bound into the shared request at once, fitted once, and scored once.
+
+    Without optimizer trials a site's proposal does not depend on how another site fares, so there is nothing to
+    learn in turn: the candidates are judged in the very request they would be adopted in, and no earlier verdict
+    needs a second look. All due sites are adopted or none is, because each was judged beside the others.
+    Returns the adopted sites' votes, or ``(None, reason)``.
+    """
+    seed = plan.definition.seed
+    taught = {}
+    for output in plan.due:
+        votes = plan.votes.get(output)
+        if not votes:
+            continue
+        wheel, primed = engine.wheels[output], pools[output]
+        task = wheel.initial.task
+        votes = usable_votes(votes, task, seed, plan.maximum_votes_per_output)
+        voted_texts = {_normalized_text(Item(vote.item_id, dict(vote.values)), task) for vote in votes}
+        voted_ids = {vote.item_id for vote in votes}
+        base = tuple(
+            row for row in primed if row.item.id not in voted_ids and _normalized_text(row.item, task) not in voted_texts
+        )
+        examples, evaluation = split_votes(votes, seed)
+        rows = labeled_examples(examples)
+        held = {row.item.id for row in rows if development_assignment(seed + ":optimizer-development", row.item.id)}
+        training = _examples(base, tuple(row for row in rows if row.item.id not in held))
+        allowed = {row.item.id for row in training}
+        narrowed = replace(
+            incoming[output].config, example_ids=tuple(key for key in incoming[output].config.example_ids if key in allowed)
+        )
+        taught[output] = SimpleNamespace(
+            votes=votes,
+            base=base,
+            rows=rows,
+            evaluation=evaluation,
+            scored=labeled_examples(evaluation),
+            training=training,
+            narrowed=narrowed,
+            primed=primed,
+        )
+    if not taught:
+        return {}, None
+    for output, site in taught.items():
+        engine.wheels[output]._activate(FittedClassifier(site.narrowed, training_evidence=incoming[output].training_evidence))
+        pools[output] = site.training
+    _bind(engine, pools)
+    for output, site in taught.items():
+        site.before = await _labels(engine.wheels[output], incoming[output], site.scored, site.training, now)
+    for output, site in taught.items():
+        causes = plan.root_causes.get(output)
+        engine.wheels[output].root_cause_topics = causes
+        elements = [e.as_task() for e in plan.rubric_elements.get(output, ())]
+        named_already = {task.name for task in incoming[output].config.tasks}
+        proposal = {
+            "rubric": incoming[output].config.rubric,
+            "tasks": [t.__dict__ for t in incoming[output].config.tasks]
+            + [task for task in elements if task["name"] not in named_already],
+        }
+        site.proposal = proposal
+        site.fit_pool = _examples(site.base, site.rows)
+        site.config = incoming[output].config.apply(
+            {**proposal, "example_ids": [row.item.id for row in site.fit_pool]}, site.fit_pool
+        )
+        pools[output] = site.fit_pool
+
+    def bind_candidates():
+        configs = {cid: wheel.active.config for cid, wheel in engine.wheels.items()}
+        engine.shared.bind_context({**configs, **{output: site.config for output, site in taught.items()}}, pools)
+
+    bind_candidates()
+    for output, site in taught.items():
+        site.selection = await select_elements(engine.wheels[output], site.config, site.fit_pool, now)
+        if site.selection.dropped_names:
+            site.proposal["tasks"] = [t for t in site.proposal["tasks"] if t["name"] in site.selection.kept_names]
+            site.config = incoming[output].config.apply(
+                {**site.proposal, "example_ids": [row.item.id for row in site.fit_pool]}, site.fit_pool
+            )
+            bind_candidates()
+    refused = {}
+    for output, site in taught.items():
+        site.candidate = await _fit(engine.wheels[output], site.config, site.fit_pool)
+    for output, site in taught.items():
+        task = engine.wheels[output].initial.task
+        after = await _labels(engine.wheels[output], site.candidate, site.scored, site.fit_pool, now)
+        groups = agreement_by_content(site.evaluation, site.before, after, task.input_field)
+        acceptance = refuse_when_a_group_lost(
+            accept_iteration(site.evaluation, site.before, after, total_votes=len(site.votes)), groups
+        )
+        report[output] = {
+            "acceptance": acceptance,
+            "rubric": site.proposal["rubric"],
+            "elements": site.proposal["tasks"],
+            "elementVerdicts": site.selection.verdicts,
+            "elementsAdded": [
+                t["name"] for t in site.proposal["tasks"] if t["name"] not in {x.name for x in incoming[output].config.tasks}
+            ],
+            "elementsRemoved": [
+                x.name for x in incoming[output].config.tasks if x.name not in {t["name"] for t in site.proposal["tasks"]}
+            ],
+            "agreementByContent": groups,
+            "baseline": majority_baseline(site.evaluation, site.before, after),
+            "optimizerTrials": False,
+            "taughtTogether": sorted(taught),
+            "rubricElements": [
+                {"name": e.name, "leans": e.leans, "kept": site.selection.verdicts.get(e.name, {}).get("kept", False)}
+                for e in plan.rubric_elements.get(output, ())
+            ],
+            "votes": len(site.votes),
+            "examples": len(site.fit_pool),
+        }
+        if not acceptance["accepted"]:
+            refused[output] = acceptance
+    if refused:
+        for output, site in taught.items():
+            pools[output] = site.primed
+            engine.wheels[output]._activate(
+                FittedClassifier(incoming[output].config, training_evidence=incoming[output].training_evidence)
+            )
+        return None, f"not accepted for {sorted(refused)}"
+    adopted = {}
+    if plan.final_refit:
+        for output, site in taught.items():
+            site.everything = _examples(site.base, labeled_examples(site.votes))
+            pools[output] = site.everything
+            site.config = incoming[output].config.apply(
+                {**site.proposal, "example_ids": [row.item.id for row in site.everything]}, site.everything
+            )
+        bind_candidates()
+    for output, site in taught.items():
+        wheel = engine.wheels[output]
+        if plan.final_refit:
+            site.candidate = await _fit(wheel, site.config, site.everything)
+            adopted[output] = labeled_examples(site.votes)
+        else:
+            adopted[output] = site.rows
+        report[output]["version"] = site.candidate.fingerprint
+        report[output]["fittedClassifier"] = site.candidate.head is not None
+        report[output]["finalRefit"] = plan.final_refit
+        wheel._activate(site.candidate)
+    return adopted, None
+
+
+async def _recheck_earlier_outputs(engine, pools, adopted, candidates, now, report, sibling_rule):
     """Outputs adopted before the last one were judged without it. Judge each again, with the later versions in the request.
 
     Outputs share one decision request, so a later output's new rubric, questions and examples change what an earlier one
@@ -227,7 +381,7 @@ async def _recheck_earlier_outputs(engine, pools, adopted, candidates, now, repo
         finally:
             pools[output] = final_pool
             _bind(engine, pools)
-        verdict = accept_iteration(info["evaluation"], info["before"], after, total_votes=0)
+        verdict = judge_site(accept_iteration(info["evaluation"], info["before"], after, total_votes=0), sibling_rule)
         report[output]["jointCheck"] = verdict
         if not verdict["accepted"]:
             worse[output] = verdict
@@ -257,6 +411,7 @@ async def learn_iteration(plan: IterationPlan, model, optimizer, directory, maxi
         max_requests=maximum_requests,
     )
     report, adopted, siblings = {}, {}, {}
+    sibling_rule = plan.sibling_rule or SiblingRule()
     now = datetime.now(timezone.utc)
     try:
         if earlier_requests:
@@ -288,39 +443,47 @@ async def learn_iteration(plan: IterationPlan, model, optimizer, directory, maxi
                 for output, wheel in engine.wheels.items()
                 if unvoted_rows
             }
-            for output in plan.due:
-                rows = await _learn_site(
-                    engine,
-                    pools,
-                    output,
-                    incoming[output],
-                    plan.votes[output],
-                    plan.definition.seed,
-                    now,
-                    report,
-                    plan.root_causes.get(output),
-                    plan.maximum_votes_per_output,
-                    candidates,
-                    plan.rubric_elements.get(output, ()),
-                )
-                if rows is not None:
-                    adopted[output] = rows
+            if plan.together:
+                adopted, reason = await _learn_sites_together(engine, pools, plan, incoming, now, report)
+                if adopted is None:
+                    return {"record": None, "report": report, "reason": reason}
+            else:
+                for output in plan.due:
+                    rows = await _learn_site(
+                        engine,
+                        pools,
+                        output,
+                        incoming[output],
+                        plan.votes[output],
+                        plan.definition.seed,
+                        now,
+                        report,
+                        plan.root_causes.get(output),
+                        plan.maximum_votes_per_output,
+                        candidates,
+                        plan.rubric_elements.get(output, ()),
+                        plan.optimizer_trials,
+                    )
+                    if rows is not None:
+                        adopted[output] = rows
+                if not adopted:
+                    return {"record": None, "report": report}
+                worse_together = await _recheck_earlier_outputs(engine, pools, adopted, candidates, now, report, sibling_rule)
+                if worse_together:
+                    return {
+                        "record": None,
+                        "report": report,
+                        "reason": f"significantly worse once the other new versions are live for {sorted(worse_together)}",
+                    }
             if not adopted:
                 return {"record": None, "report": report}
-            worse_together = await _recheck_earlier_outputs(engine, pools, adopted, candidates, now, report)
-            if worse_together:
-                return {
-                    "record": None,
-                    "report": report,
-                    "reason": f"significantly worse once the other new versions are live for {sorted(worse_together)}",
-                }
             await _refit_stale(engine, pools, fitted | set(adopted))
             _bind(engine, pools)
             for output, labels in before.items():
                 wheel = engine.wheels[output]
                 votes = sibling_votes[output]
                 after = await _labels(wheel, wheel.active, labeled_examples(votes), pools[output], now)
-                siblings[output] = accept_iteration(votes, labels, after, total_votes=0)
+                siblings[output] = judge_site(accept_iteration(votes, labels, after, total_votes=0), sibling_rule)
             harmed = sorted(output for output, row in siblings.items() if not row["accepted"])
             if harmed:
                 return {"record": None, "report": report, "siblings": siblings, "reason": f"significantly worse for {harmed}"}

@@ -10,6 +10,7 @@ from dataclasses import asdict
 from uuid import uuid4
 
 from .embedded_cyclotron import ITERATION_EXAMPLES
+from .fit_proof_encoding import compact_classifier, expand_classifier
 from .flywheel import _restore
 from .journal import encode
 from .priming_context import decode_priming, encode_priming
@@ -30,7 +31,7 @@ def version_record(wheel) -> dict:
         provider = dependency.get("provider_dependency")
         if provider is not None:
             requests[provider["request_fingerprint"]] = provider["generation"]
-    return {"classifier": json.loads(encode(asdict(active))), "answers": answers, "requests": requests}
+    return {"classifier": compact_classifier(json.loads(encode(asdict(active)))), "answers": answers, "requests": requests}
 
 
 def current_iteration(engine) -> str | None:
@@ -66,7 +67,7 @@ def iteration_record(
         "acceptance": dict(acceptance),
     }
     if previous_versions is not None:
-        record["previous"] = {cid: json.loads(encode(asdict(previous_versions[cid]))) for cid in versions}
+        record["previous"] = {cid: compact_classifier(json.loads(encode(asdict(previous_versions[cid])))) for cid in versions}
         record["previousExamples"] = {cid: previous_examples[cid] for cid in versions}
     return record
 
@@ -123,7 +124,7 @@ def _import_answer(cache, key, payload):
 
 async def adopt_iteration(engine, record, *, execution_guard=None) -> dict:
     """Make ``record`` the live versions, all at once or not at all. Adopting the same record again changes nothing."""
-    versions = {cid: _restore(row["classifier"]) for cid, row in record["versions"].items()}
+    versions = {cid: _restore(expand_classifier(row["classifier"])) for cid, row in record["versions"].items()}
     async with engine._learn_lock, engine.execution(execution_guard=execution_guard):
         current = current_iteration(engine)
         if current == record["id"]:

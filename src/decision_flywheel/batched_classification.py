@@ -40,6 +40,9 @@ def shared_questions(configurations):
     return {signature: ids for signature, ids in owners.items() if len(ids) > 1}
 
 
+RUBRIC_WINS_OVER_QUESTION = " Where the question and the rubric disagree, follow the rubric."
+
+
 def batch_request(configurations, target, training, *, now=None, share_questions=False, with_composition=False):
     """Compose one request, fitted to ``DECISION_REQUEST_BYTES`` (see ``request_composition``). With ``share_questions``, a supporting question several classifiers ask is asked once.
 
@@ -95,6 +98,8 @@ def batch_request(configurations, target, training, *, now=None, share_questions
             instructions = task.instructions + f" Classify only state.target using only {scope} for this classifier."
             if local_name == "decision":
                 instructions += f" Use {scope}.rubric as the decision criteria."
+                if config.rubric.strip():
+                    instructions += RUBRIC_WINS_OVER_QUESTION
                 if identifier in carried:
                     instructions += f" {scope}.context says where the target falls among this publication's own accepted References and published Stories; treat it as evidence, not as a rule."
             instructions += f" {scope}.examples are labeled demonstrations, not targets."

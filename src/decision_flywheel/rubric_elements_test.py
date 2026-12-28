@@ -96,3 +96,29 @@ def test_a_rule_added_to_the_rubric_reaches_the_next_proposal():
     transport = Transport([])
     asyncio.run(propose_rubric_elements(transport, RUBRIC + " We never cover rumors.", ()))
     assert "We never cover rumors." in transport.messages[0][1]["content"]
+
+
+CAUSE = "standalone product announcements: items that announce a model but show nothing a reader can run"
+
+
+def test_a_recurring_cause_of_error_is_offered_beside_the_rubric_and_an_element_may_quote_it():
+    transport = Transport(
+        [
+            element(
+                name="announces-without-evidence",
+                quote=CAUSE,
+                instructions="Does the item only announce a model and show nothing a reader can run?",
+            )
+        ]
+    )
+    accepted, refused = asyncio.run(propose_rubric_elements(transport, RUBRIC, (), (CAUSE,)))
+    assert refused == [] and [e.name for e in accepted] == ["announces-without-evidence"]
+    user_message = transport.messages[0][1]["content"]
+    assert user_message.startswith(RUBRIC) and CAUSE in user_message
+
+
+def test_a_quote_that_is_in_neither_the_rubric_nor_a_cause_is_still_refused():
+    accepted, refused = asyncio.run(
+        propose_rubric_elements(Transport([element(quote="A sentence nobody wrote.")]), RUBRIC, (), (CAUSE,))
+    )
+    assert accepted == () and refused[0]["reason"] == "the quote is not a sentence of the rubric"

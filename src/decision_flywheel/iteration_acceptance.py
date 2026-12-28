@@ -5,6 +5,7 @@ Once a site has enough votes, an iteration must show a significant improvement. 
 which must have been hidden from whatever produced the candidate.
 """
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from math import comb
 
@@ -45,10 +46,28 @@ def accept_iteration(
         "totalVotes": total_votes,
         "compared": len(rows),
         "candidateAgreed": sum(candidate[v.item_id] == v.label for v in rows),
+        "incomingAgreed": sum(incoming[v.item_id] == v.label for v in rows),
         "candidateRight": candidate_right,
         "incomingRight": incoming_right,
         "p": p,
         "rule": {"test": "paired-sign-two-sided", "significance": SIGNIFICANCE, "strictAfterVotes": STRICT_AFTER_VOTES},
+    }
+
+
+def majority_baseline(votes: Sequence[Vote], incoming: Mapping[str, str], candidate: Mapping[str, str]) -> dict:
+    """What always giving the votes' most common answer would score on the same votes, beside both versions."""
+    rows = [vote for vote in votes if vote.item_id in incoming and vote.item_id in candidate]
+    if not rows:
+        return {"votes": 0}
+    counts = Counter(vote.label for vote in rows)
+    label, count = sorted(counts.items(), key=lambda pair: (-pair[1], pair[0]))[0]
+    return {
+        "votes": len(rows),
+        "majorityLabel": label,
+        "majorityRate": count / len(rows),
+        "incomingRate": sum(incoming[v.item_id] == v.label for v in rows) / len(rows),
+        "candidateRate": sum(candidate[v.item_id] == v.label for v in rows) / len(rows),
+        "candidateBeatsMajority": sum(candidate[v.item_id] == v.label for v in rows) > count,
     }
 
 

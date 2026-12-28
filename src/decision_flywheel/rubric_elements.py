@@ -22,7 +22,8 @@ RUBRIC_ELEMENT_SYSTEM = (
     "For every element give: name (lowercase words joined by hyphens), instructions (the question, ending with a "
     "question mark), quote (one sentence copied exactly from the rubric that the element comes from) and leans "
     "(include, exclude or unsure: which way a yes answer is expected to push the decision). "
-    "Propose an element for every rule the rubric states, and only for rules the rubric states. "
+    "Propose an element for every rule the rubric states and for every recurring cause of error listed after it, "
+    "and only for those. Copy the quote exactly from the rubric or from a listed cause. "
     'Reply with one JSON object: {"elements": [{"name": "...", "instructions": "...", "quote": "...", "leans": "..."}]}.'
 )
 
@@ -64,18 +65,31 @@ def refusal_reason(row, rubric, taken_names, taken_instructions):
     return None
 
 
-async def propose_rubric_elements(transport, rubric, existing_tasks=()):
-    """-> (accepted RubricElements, [{"name", "reason"}] refused). The rubric is an output's written rules, handed in by its application."""
+def causes_text(causes):
+    return "\n".join(f"- {cause}" for cause in causes)
+
+
+async def propose_rubric_elements(transport, rubric, existing_tasks=(), causes=()):
+    """-> (accepted RubricElements, [{"name", "reason"}] refused).
+
+    The rubric is an output's written rules, handed in by its application. ``causes`` are the recurring reasons the live
+    decisions and the votes differ, each one sentence; an element may quote either source."""
     if not rubric or not str(rubric).strip():
         return (), []
-    messages = [{"role": "system", "content": RUBRIC_ELEMENT_SYSTEM}, {"role": "user", "content": str(rubric)}]
+    content = str(rubric)
+    source = content
+    if causes:
+        listed = causes_text(causes)
+        content += "\n\nRecurring causes of error:\n" + listed
+        source += "\n" + listed
+    messages = [{"role": "system", "content": RUBRIC_ELEMENT_SYSTEM}, {"role": "user", "content": content}]
     reply = await transport.acomplete(messages)
     rows = json.loads(reply.content).get("elements", [])
     taken_names = {task.name for task in existing_tasks}
     taken_instructions = {_squeezed(task.instructions) for task in existing_tasks}
     accepted, refused = [], []
     for row in rows:
-        reason = refusal_reason(row, rubric, taken_names, taken_instructions)
+        reason = refusal_reason(row, source, taken_names, taken_instructions)
         if reason is not None:
             refused.append({"name": str(row.get("name", "")) if isinstance(row, dict) else "", "reason": reason})
             continue

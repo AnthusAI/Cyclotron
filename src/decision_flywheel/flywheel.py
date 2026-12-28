@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
-from functools import wraps
+from functools import cached_property, wraps
 from pathlib import Path
 from types import MappingProxyType
 from typing import Protocol
@@ -84,7 +84,7 @@ class FittedClassifier:
     validation_status: str | None = None
     answer_dependencies: tuple[Mapping, ...] = ()
 
-    @property
+    @cached_property
     def fingerprint(self):
         head = asdict(self.head) if self.head else None
         if head and head["provenance"].get("training_class_weighting") == "natural":
