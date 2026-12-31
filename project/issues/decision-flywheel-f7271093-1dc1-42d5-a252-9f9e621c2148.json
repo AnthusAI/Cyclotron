@@ -1,0 +1,25 @@
+{
+  "id": "decision-flywheel-f7271093-1dc1-42d5-a252-9f9e621c2148",
+  "title": "Baseline: the same model with a written rubric and no fitted classifier, on the same votes",
+  "description": "Question to answer: does the whole machine (fitted classifier, elements, retraining) beat the simplest alternative? Add a baseline mode to the offline replay (depends on the replay issue) that decides each held-out vote with the decision model, the output's question and its primed rubric only: no examples, no elements, no fitted head. Report it beside incoming and candidate, and beside the existing majority baseline (majority_baseline in iteration_acceptance.py). Done when the replay report has a `rubricOnly` row with agreement, n and interval, covered by a spec with the scripted model. Running it on real votes needs the export from the Mac and is not part of this issue.\n\nSource: inversion review of 2026-12-31, https://claude.ai/artifact/XTdjFQ743BbK6tB9kRwfnL .",
+  "type": "task",
+  "status": "open",
+  "priority": 1,
+  "assignee": null,
+  "creator": null,
+  "parent": "decision-flywheel-4335e2a8-ae41-4829-9f7a-24ca374eca69",
+  "labels": [],
+  "dependencies": [],
+  "comments": [],
+  "created_at": "2026-12-31T21:10:20.521917Z",
+  "updated_at": "2026-12-31T21:10:20.522257Z",
+  "closed_at": null,
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {},
+  "agent": {
+    "platform": "claude-code",
+    "model": "claude-fable-5-2",
+    "name": "inversion-review-planner"
+  }
+}

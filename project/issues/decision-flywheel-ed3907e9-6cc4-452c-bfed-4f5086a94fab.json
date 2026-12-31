@@ -1,0 +1,25 @@
+{
+  "id": "decision-flywheel-ed3907e9-6cc4-452c-bfed-4f5086a94fab",
+  "title": "A canary decision every 15 minutes that alarms when no receipt arrives",
+  "description": "Add a scheduled synthetic decision against a dedicated canary binding (its own output, never a site's) and a metric for seconds since the last canary receipt; alarm to StuckRunTopic when it exceeds 45 minutes. It must use the scripted or cheapest model path and be excluded from every report and vote count. Prepare as pending template changes plus code; no deploy. Depends on the alarms issue for the subscription.\n\nSource: inversion review of 2026-12-31, https://claude.ai/artifact/XTdjFQ743BbK6tB9kRwfnL .",
+  "type": "task",
+  "status": "open",
+  "priority": 2,
+  "assignee": null,
+  "creator": null,
+  "parent": "decision-flywheel-4335e2a8-ae41-4829-9f7a-24ca374eca69",
+  "labels": [],
+  "dependencies": [],
+  "comments": [],
+  "created_at": "2026-12-31T21:10:22.043264Z",
+  "updated_at": "2026-12-31T21:10:22.043605Z",
+  "closed_at": null,
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {},
+  "agent": {
+    "platform": "claude-code",
+    "model": "claude-fable-5-2",
+    "name": "inversion-review-planner"
+  }
+}

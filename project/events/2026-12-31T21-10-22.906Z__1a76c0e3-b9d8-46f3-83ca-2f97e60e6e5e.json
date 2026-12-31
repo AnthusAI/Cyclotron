@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "event_id": "1a76c0e3-b9d8-46f3-83ca-2f97e60e6e5e",
+  "issue_id": "decision-flywheel-1ffff149-230d-41c1-8fdf-5ceb4baa142f",
+  "event_type": "issue_created",
+  "occurred_at": "2026-12-31T21:10:22.906Z",
+  "actor_id": "unknown",
+  "payload": {
+    "title": "Run the full gate in GitHub Actions on every pull request to develop",
+    "description": ".github/workflows/release.yml runs only `make test` (skips slow tests, no lint, no UI tests). The full gate is `make check` (lint, test-all, trace-ui tests and build, vendored UI diff). AnthusAI/Cyclotron is a public repository, so Actions minutes are free; the 'CI runs locally' rule applies only to private repos such as Cyclotron-web. Add a job that runs `make check` on pull_request to develop and main, with pip and npm caches, split into parallel jobs if it runs longer than about 15 minutes. Correct docs/dev-procedures.md line 20, which says the gate is local 'because CI for this private repository runs locally'. Done when a PR shows the check and a deliberately failing lint on a scratch branch turns it red. Making it a required check in branch protection is a repository setting for Ryan.\n\nSource: inversion review of 2026-12-31, https://claude.ai/artifact/XTdjFQ743BbK6tB9kRwfnL .",
+    "issue_type": "task",
+    "status": "open",
+    "priority": 1,
+    "assignee": null,
+    "parent": "decision-flywheel-4335e2a8-ae41-4829-9f7a-24ca374eca69",
+    "labels": [],
+    "agent": {
+      "platform": "claude-code",
+      "model": "claude-fable-5-2",
+      "name": "inversion-review-planner"
+    }
+  }
+}
