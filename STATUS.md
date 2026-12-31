@@ -23,12 +23,21 @@ The hosted lab (`cyclotron-console`, lab.cyclotron.anth.us), from the newest dep
 * Until a retrained version is adopted, live decisions use the question text only, with neither rubrics nor votes
   (read from the live stores on 2026-12-28).
 * About 12% of live decision jobs failed when read on 2026-12-28. The cause has not been looked into.
-* The one alarm has no subscriber, and there is no AWS budget.
-* The retraining cost cap counts TypeSafe input tokens only.
+* Live, the one alarm has no subscriber, there is no AWS budget and the retraining cost cap counts TypeSafe input
+  tokens only. The fixes below are not deployed.
 * The pinned Kanbus (0.33.0) cannot read the board. 0.41.0 can.
+
+## Merged, not deployed
+
+* A frozen held-out set that no retrain learns from (PR 275). Nothing is frozen until the freeze task is run.
+* A cost cap over every paid retrain call, and agreement reported by who recorded the vote (PR 280).
+* Alarms, 90-day logs, a budget and a canary decision, as pending template changes
+  (`infra/lab/pending-changes.md`).
 
 ## Next
 
+* Deploy the above, then freeze the held-out set before any run it should score.
+
 * Settle [the first retrain's prediction and stop rule](docs/first-retrain-prediction.md) before that run is scored.
-* The follow-ups from the 2026-12-31 inversion review, tracked in Kanbus: a frozen held-out set, offline replay
-  against a rubric-only baseline, alarms and budget, queue fault specs, the full gate on pull requests.
+* The follow-ups from the 2026-12-31 inversion review, tracked in Kanbus: offline replay against a rubric-only
+  baseline, queue fault specs, the full gate on pull requests.
