@@ -585,6 +585,7 @@ def retrain(
     optimizer_trials=True,
     together=False,
     final_refit=True,
+    read_live_store=live_store,
 ):
     """One task's whole job. Writes the result to the state, including when nothing was accepted."""
     store = runtime.console(target.account_id)
@@ -615,7 +616,7 @@ def retrain(
         flush=True,
     )
     refuse_when_over_the_cap(cost_estimate, maximum_dollars)
-    priming, parent, live = live_store(runtime, target.account_id, config)
+    priming, parent, live = read_live_store(runtime, target.account_id, config)
 
     async def root_causes_then_learn():
         widen_default_executor(asyncio.get_running_loop(), concurrency_from(os.environ))
