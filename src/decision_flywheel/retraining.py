@@ -29,6 +29,14 @@ from .lab_decisions import runtime_reader
 from .machine_access import MachineActor
 from .optimizer_agent import OptimizerAgent
 from .retrain_trigger import STARTING_REQUIREMENT, LiveDecision, next_requirement, retrain_due
+from .retraining_held_out import (
+    held_item_ids,
+    held_out_action_from,
+    held_out_votes,
+    main_held_out,
+    outside_held_out,
+    vote_identity,
+)
 from .retraining_limits import (
     estimate_decision_cost,
     final_refit_from,
@@ -208,7 +216,9 @@ def look_up_older_decisions(store, run_id, state, *, deadline=None, clock=time.m
 def due_outputs(state, minimum_disagreements=None):
     """Every output's trigger decision, from the votes in the state."""
     decisions = {}
-    for output, rows in state["votes"].items():
+    for output, all_rows in state["votes"].items():
+        held = held_item_ids(state, output)
+        rows = {item_id: row for item_id, row in all_rows.items() if item_id not in held}
         votes = [Vote(output, item_id, {}, row["label"], row["comment"]) for item_id, row in rows.items()]
         live = {
             item_id: LiveDecision(row["decided"]["label"], row["decided"].get("confidence"))
@@ -604,11 +614,22 @@ def retrain(
         definition,
         minimum_text_characters,
     )
-    if near_empty_votes_skipped:
+    held_out = held_out_votes(store, config["item_list_id"], current)
+    tasks = {spec.id: spec.task for spec in definition.classifiers}
+    voted = votes
+    votes = {output: outside_held_out(rows, held_out.get(output), tasks[output], vote_identity) for output, rows in voted.items()}
+    if near_empty_votes_skipped or held_out:
         due = tuple(output for output in due if votes.get(output))
-    unvoted = unvoted_items_for(store, config, votes, definition, unvoted_guard)
+    unvoted = unvoted_items_for(store, config, voted, definition, unvoted_guard)
     cost_estimate = estimate_decision_cost(
-        due, votes, maximum_votes_per_output, len(unvoted), optimizer_trials, together, final_refit
+        due,
+        votes,
+        maximum_votes_per_output,
+        len(unvoted),
+        optimizer_trials,
+        together,
+        final_refit,
+        {output: len(rows) for output, rows in held_out.items() if output in due},
     )
     print(
         json.dumps({"event": "retraining_estimate", "due": list(due), **cost_estimate, "maximumDollars": maximum_dollars}),
@@ -656,6 +677,7 @@ def retrain(
             optimizer_trials=optimizer_trials,
             together=together,
             final_refit=final_refit,
+            held_out=held_out,
         )
         result = await learn_iteration(
             plan,
@@ -885,6 +907,9 @@ def main():
 
     if revert_requested():
         main_revert(host, target)
+        return
+    if held_out_action_from(os.environ):
+        main_held_out(host, target)
         return
     config = host.console(account).run(run)["config"]
     model, _ = host.model_factory(config)
