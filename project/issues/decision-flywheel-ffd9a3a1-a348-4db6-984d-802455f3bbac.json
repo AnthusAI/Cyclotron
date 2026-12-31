@@ -1,0 +1,33 @@
+{
+  "id": "decision-flywheel-ffd9a3a1-a348-4db6-984d-802455f3bbac",
+  "title": "Tracker hour: close what shipped, merge duplicates, at most five priority 1 items",
+  "description": "On 2026-12-31 the board had 85 items not closed, 60 at priority 1, and one updated since 12-12 against 80 commits. With Kanbus 0.41.0: (1) close items whose work is merged, citing the PR in a comment (known: retraining stories 085b5fe8 and 08d140 are built by PRs 197 to 271 except for the schedule itself; e24abe77 / 858ab167 'semantic-release did not tag main' while tags exist; 6c814b26 shipped in 0.39.0); (2) merge duplicates (913c83bd and 02939aeb are the same alarm subscription); (3) set the three stale in_progress items back to open; (4) propose, in one comment on this issue, which five items stay priority 1 and move the rest to 2, but do not apply the priority change until Ryan agrees. Use the kanbus CLI only; never hand-edit project/issues.\n\nSource: inversion review of 2026-12-31, https://claude.ai/artifact/XTdjFQ743BbK6tB9kRwfnL .",
+  "type": "task",
+  "status": "open",
+  "priority": 2,
+  "assignee": null,
+  "creator": null,
+  "parent": "decision-flywheel-4335e2a8-ae41-4829-9f7a-24ca374eca69",
+  "labels": [],
+  "dependencies": [
+    {
+      "target": "decision-flywheel-ebf997fd-fd90-4394-b5f0-28f1dfbc4be4",
+      "type": "blocked-by"
+    }
+  ],
+  "comments": [],
+  "created_at": "2026-12-31T21:10:24.172516Z",
+  "updated_at": "2026-12-31T21:10:56.649552Z",
+  "closed_at": null,
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {
+    "project_label": "decision-flywheel",
+    "source": "shared"
+  },
+  "agent": {
+    "platform": "claude-code",
+    "model": "claude-fable-5-2",
+    "name": "inversion-review-planner"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "event_id": "3c06b810-e808-4b67-b41f-749488ab3068",
+  "issue_id": "decision-flywheel-4335e2a8-ae41-4829-9f7a-24ca374eca69",
+  "event_type": "issue_created",
+  "occurred_at": "2026-12-31T21:10:18.788Z",
+  "actor_id": "unknown",
+  "payload": {
+    "title": "Inversion review follow-ups: evidence first, then the fuses, then the process",
+    "description": "Work that can start without Ryan, the Mac or Papyrus, taken from the inversion review. Order: evidence (held-out set, baseline, reporting), then the service's alarms and spend ceiling (template changes prepared as pending changes, deployed later from the Mac), then process (CI gate, true records). Each child is written to be handed to one implementer on its own. Nothing here releases, deploys, runs a paid call or turns the retraining schedule on: those need Ryan's worded go-ahead.\n\nSource: inversion review of 2026-12-31, https://claude.ai/artifact/XTdjFQ743BbK6tB9kRwfnL .",
+    "issue_type": "epic",
+    "status": "open",
+    "priority": 1,
+    "assignee": null,
+    "parent": null,
+    "labels": [],
+    "agent": {
+      "platform": "claude-code",
+      "model": "claude-fable-5-2",
+      "name": "inversion-review-planner"
+    }
+  }
+}

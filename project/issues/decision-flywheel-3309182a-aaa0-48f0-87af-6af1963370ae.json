@@ -1,0 +1,25 @@
+{
+  "id": "decision-flywheel-3309182a-aaa0-48f0-87af-6af1963370ae",
+  "title": "Offline replay: score any candidate against exported votes with no hosted run",
+  "description": "Problem: the retraining method has been learned about one production run at a time (two real runs between 12-23 and 12-28, five designs). \n\nBuild a script under scripts/ that (1) reads an export of one run's votes, item texts, saved live decisions and rubrics from a local directory, (2) runs the same learn-and-accept code path the hosted retrain uses, against a local answer cache keyed by the exact request so a repeated request costs nothing, and (3) writes the same report the hosted retrain writes. Include the export command (read-only against the run's bucket) as a separate script that an operator runs on the Mac; this issue does not run it. Use the scripted model for the spec so CI makes no paid call.\n\nDone when: `make test` covers a replay end to end on a fixture export, a second replay of the same candidate makes zero model calls, and docs name the two commands. Related existing work: scripts that cluster saved explanations (d2b5fd0) and the free rehearsal used for PR 271.\n\nSource: inversion review of 2026-12-31, https://claude.ai/artifact/XTdjFQ743BbK6tB9kRwfnL .",
+  "type": "story",
+  "status": "open",
+  "priority": 1,
+  "assignee": null,
+  "creator": null,
+  "parent": "decision-flywheel-4335e2a8-ae41-4829-9f7a-24ca374eca69",
+  "labels": [],
+  "dependencies": [],
+  "comments": [],
+  "created_at": "2026-12-31T21:10:20.087667Z",
+  "updated_at": "2026-12-31T21:10:20.088005Z",
+  "closed_at": null,
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {},
+  "agent": {
+    "platform": "claude-code",
+    "model": "claude-fable-5-2",
+    "name": "inversion-review-planner"
+  }
+}

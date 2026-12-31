@@ -1,0 +1,25 @@
+{
+  "id": "decision-flywheel-ec648f89-2a98-4e5e-b2c9-4bf3dfb36c30",
+  "title": "Draft the prediction and stop rule for the first real retrain",
+  "description": "Write docs/first-retrain-prediction.md, half a page, as a DRAFT for Ryan to edit: the metric (agreement with person votes on the frozen held-out set, fuller items, with interval), the three outputs in the joint run, what result means the loop works, what result means 'no clear change', and what result after three runs means the public claim changes from learning to calibration and routing. Cite the existing evidence both ways (Cyclotron-web content/learn/which-decision-model.md: 80 to 78 percent for Jev, calibration error 0.07 against 0.14). Leave the thresholds as clearly marked proposals; choosing them is Ryan's decision. Draft PR only.\n\nSource: inversion review of 2026-12-31, https://claude.ai/artifact/XTdjFQ743BbK6tB9kRwfnL .",
+  "type": "task",
+  "status": "open",
+  "priority": 1,
+  "assignee": null,
+  "creator": null,
+  "parent": "decision-flywheel-4335e2a8-ae41-4829-9f7a-24ca374eca69",
+  "labels": [],
+  "dependencies": [],
+  "comments": [],
+  "created_at": "2026-12-31T21:10:24.602189Z",
+  "updated_at": "2026-12-31T21:10:24.602633Z",
+  "closed_at": null,
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {},
+  "agent": {
+    "platform": "claude-code",
+    "model": "claude-fable-5-2",
+    "name": "inversion-review-planner"
+  }
+}
