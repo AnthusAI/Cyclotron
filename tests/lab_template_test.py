@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from decision_flywheel.canary import CANARY_EVENT, CANARY_INTERVAL_SECONDS
+
 _PATH = Path(__file__).resolve().parents[1] / "scripts/dev/check_lab_template.py"
 _SPEC = importlib.util.spec_from_file_location("check_lab_template", _PATH)
 check = importlib.util.module_from_spec(_SPEC)
@@ -29,6 +31,12 @@ REVIEWED_PENDING_PATHS: list[str] = [
     "/Resources/WorkerLogGroup/Properties/RetentionInDays",
     "/Resources/RetrainingLogGroup/Properties/RetentionInDays",
     "/Resources/RetrainingLogGroup/Properties/RetentionInDays",
+    "/Parameters/CanaryBindingId",
+    "/Conditions/HasCanary",
+    "/Resources/CanaryDecisionSchedule",
+    "/Resources/CanaryDecisionPermission",
+    "/Resources/CanaryDecisionAlarm",
+    "/Resources/WorkerFunction/Properties/Environment/Variables/CYCLOTRON_CANARY_BINDING",
 ]
 VERIFIER_ARN = {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cyclotron-lab-verifier"}
 
@@ -253,7 +261,13 @@ def test_every_alarm_reports_to_the_one_topic_that_the_alert_address_subscribes_
     template = check.load_template()
     resources = template["Resources"]
     alarms = {name for name, resource in resources.items() if resource["Type"] == "AWS::CloudWatch::Alarm"}
-    assert alarms == {"StuckRunAlarm", "CommandDeadLetterAlarm", "WorkerErrorsAlarm", "ConsoleApiServerErrorsAlarm"}
+    assert alarms == {
+        "StuckRunAlarm",
+        "CommandDeadLetterAlarm",
+        "WorkerErrorsAlarm",
+        "ConsoleApiServerErrorsAlarm",
+        "CanaryDecisionAlarm",
+    }
     for name in alarms:
         assert resources[name]["Properties"]["AlarmActions"] == [{"Ref": "StuckRunTopic"}]
     subscription = resources["StuckRunTopicEmailSubscription"]
@@ -274,6 +288,19 @@ def test_the_deployer_must_choose_the_budget_and_every_log_group_keeps_ninety_da
         r["Properties"]["RetentionInDays"] for r in template["Resources"].values() if r["Type"] == "AWS::Logs::LogGroup"
     ]
     assert retentions == [90, 90, 90]
+
+
+def test_the_canary_exists_only_when_a_binding_is_named_and_alarms_after_45_quiet_minutes():
+    template = check.load_template()
+    resources = template["Resources"]
+    for name in ("CanaryDecisionSchedule", "CanaryDecisionPermission", "CanaryDecisionAlarm"):
+        assert resources[name]["Condition"] == "HasCanary"
+    assert template["Parameters"]["CanaryBindingId"]["Default"] == ""
+    [target] = resources["CanaryDecisionSchedule"]["Properties"]["Targets"]
+    assert json.loads(target["Input"]) == {"operation": CANARY_EVENT}
+    alarm = resources["CanaryDecisionAlarm"]["Properties"]
+    assert alarm["Period"] == CANARY_INTERVAL_SECONDS and alarm["Period"] * alarm["EvaluationPeriods"] == 45 * 60
+    assert alarm["TreatMissingData"] == "breaching"
 
 
 def test_the_bff_may_read_but_never_write_the_output_runtimes():

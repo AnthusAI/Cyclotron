@@ -99,6 +99,7 @@ template matches. Changing any is a reviewed change:
 | `LabVerifierEnabled` | `'true'` or `'false'`, default `'false'` (pending). When `true` the BFF gets `CYCLOTRON_LAB_VERIFIER_ROLE_ARN` and `CYCLOTRON_ACCOUNTS_API_URL`; `false` leaves both unset. |
 | `AlertEmail` | Address subscribed to `StuckRunTopic` and notified by the budget. Empty (default) notifies nobody (pending). |
 | `MonthlyBudgetDollars` | Monthly limit of the `cyclotron-monthly` budget, in US dollars. No default (pending). |
+| `CanaryBindingId` | Binding id of the canary's own standing run. Empty (default) creates no canary and no canary alarm (pending). |
 
 No parameter is secret; the provider key lives in Secrets Manager. Deployed values
 include ids and ARNs (pool id, client id, a caller role ARN in another account),

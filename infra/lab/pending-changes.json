@@ -343,6 +343,123 @@
       "op": "add",
       "path": "/Resources/RetrainingLogGroup/Properties/RetentionInDays",
       "value": 90
+    },
+    {
+      "op": "add",
+      "path": "/Parameters/CanaryBindingId",
+      "value": {
+        "Type": "String",
+        "Default": "",
+        "AllowedPattern": "^$|^[A-Za-z0-9._:-]{1,128}$",
+        "Description": "Binding id of the canary's own standing run in StandingRuns; empty creates no canary and no canary alarm"
+      }
+    },
+    {
+      "op": "add",
+      "path": "/Conditions/HasCanary",
+      "value": {
+        "Fn::Not": [
+          {
+            "Fn::Equals": [
+              {
+                "Ref": "CanaryBindingId"
+              },
+              ""
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "op": "add",
+      "path": "/Resources/CanaryDecisionSchedule",
+      "value": {
+        "Type": "AWS::Events::Rule",
+        "Condition": "HasCanary",
+        "Properties": {
+          "Description": "Every 15 minutes, send one synthetic decision to the canary run",
+          "ScheduleExpression": "rate(15 minutes)",
+          "State": "ENABLED",
+          "Targets": [
+            {
+              "Id": "canary-decision",
+              "Arn": {
+                "Fn::GetAtt": [
+                  "WorkerFunction",
+                  "Arn"
+                ]
+              },
+              "Input": "{\"operation\":\"canary\"}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "add",
+      "path": "/Resources/CanaryDecisionPermission",
+      "value": {
+        "Type": "AWS::Lambda::Permission",
+        "Condition": "HasCanary",
+        "Properties": {
+          "Action": "lambda:InvokeFunction",
+          "FunctionName": {
+            "Ref": "WorkerFunction"
+          },
+          "Principal": "events.amazonaws.com",
+          "SourceArn": {
+            "Fn::GetAtt": [
+              "CanaryDecisionSchedule",
+              "Arn"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "op": "add",
+      "path": "/Resources/CanaryDecisionAlarm",
+      "value": {
+        "Type": "AWS::CloudWatch::Alarm",
+        "Condition": "HasCanary",
+        "Properties": {
+          "AlarmDescription": "No canary decision has completed for 45 minutes.",
+          "Namespace": "Cyclotron/Lab",
+          "MetricName": "CanaryReceipts",
+          "Statistic": "Sum",
+          "Period": 900,
+          "EvaluationPeriods": 3,
+          "DatapointsToAlarm": 3,
+          "Threshold": 1,
+          "ComparisonOperator": "LessThanThreshold",
+          "TreatMissingData": "breaching",
+          "AlarmActions": [
+            {
+              "Ref": "StuckRunTopic"
+            }
+          ],
+          "OKActions": [
+            {
+              "Ref": "StuckRunTopic"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "add",
+      "path": "/Resources/WorkerFunction/Properties/Environment/Variables/CYCLOTRON_CANARY_BINDING",
+      "value": {
+        "Fn::If": [
+          "HasCanary",
+          {
+            "Ref": "CanaryBindingId"
+          },
+          {
+            "Ref": "AWS::NoValue"
+          }
+        ]
+      }
     }
   ]
 }

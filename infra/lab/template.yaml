@@ -96,6 +96,11 @@ Parameters:
     Type: Number
     MinValue: 1
     Description: Monthly cost limit in US dollars for resources tagged Product=cyclotron
+  CanaryBindingId:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^[A-Za-z0-9._:-]{1,128}$
+    Description: Binding id of the canary's own standing run in StandingRuns; empty creates no canary and no canary alarm
 Outputs:
   BackendOrigin:
     Value:
@@ -296,6 +301,50 @@ Resources:
               Address:
                 Ref: AlertEmail
         - Ref: AWS::NoValue
+  CanaryDecisionSchedule:
+    Type: AWS::Events::Rule
+    Condition: HasCanary
+    Properties:
+      Description: Every 15 minutes, send one synthetic decision to the canary run
+      ScheduleExpression: rate(15 minutes)
+      State: ENABLED
+      Targets:
+      - Id: canary-decision
+        Arn:
+          Fn::GetAtt:
+          - WorkerFunction
+          - Arn
+        Input: '{"operation":"canary"}'
+  CanaryDecisionPermission:
+    Type: AWS::Lambda::Permission
+    Condition: HasCanary
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName:
+        Ref: WorkerFunction
+      Principal: events.amazonaws.com
+      SourceArn:
+        Fn::GetAtt:
+        - CanaryDecisionSchedule
+        - Arn
+  CanaryDecisionAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasCanary
+    Properties:
+      AlarmDescription: No canary decision has completed for 45 minutes.
+      Namespace: Cyclotron/Lab
+      MetricName: CanaryReceipts
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 3
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: breaching
+      AlarmActions:
+      - Ref: StuckRunTopic
+      OKActions:
+      - Ref: StuckRunTopic
   BooksBucket:
     Type: AWS::S3::Bucket
     DeletionPolicy: Retain
@@ -912,6 +961,11 @@ Resources:
             - Ref: AWS::NoValue
           CYCLOTRON_PREDICTION_MODEL:
             Ref: PredictionModel
+          CYCLOTRON_CANARY_BINDING:
+            Fn::If:
+            - HasCanary
+            - Ref: CanaryBindingId
+            - Ref: AWS::NoValue
           CYCLOTRON_DECISION_EVENT_BUS_ARN:
             Ref: DecisionEventBusArn
           CYCLOTRON_RETRAIN_CLUSTER:
@@ -1298,6 +1352,11 @@ Conditions:
     Fn::Not:
     - Fn::Equals:
       - Ref: AlertEmail
+      - ''
+  HasCanary:
+    Fn::Not:
+    - Fn::Equals:
+      - Ref: CanaryBindingId
       - ''
   HasCliBroker:
     Fn::Not:

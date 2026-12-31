@@ -235,3 +235,19 @@ def test_a_batch_of_twenty_five_deliveries_with_large_bodies_and_long_ids_is_pro
     context = SimpleNamespace(get_remaining_time_in_millis=lambda: 170000)
     assert cloud_entry.worker_handler(event, context) == {"batchItemFailures": []}
     assert seen == [10_000] * 25
+
+
+def test_the_scheduled_canary_submits_to_the_binding_the_environment_names(monkeypatch):
+    from . import cloud_entry
+
+    submitted = []
+
+    async def submit(host, binding_id):
+        submitted.append((host, binding_id))
+        return {"id": "canary-job"}
+
+    monkeypatch.setattr("decision_flywheel.canary.submit_canary_decision", submit)
+    monkeypatch.setattr(cloud_entry, "runtime", lambda: "host")
+    monkeypatch.setenv("CYCLOTRON_CANARY_BINDING", "canary")
+    assert cloud_entry.worker_handler({"operation": "canary"}, SimpleNamespace()) == {"canary": "canary-job"}
+    assert submitted == [("host", "canary")]

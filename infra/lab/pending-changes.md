@@ -8,7 +8,26 @@ Reviewed, committed, not yet deployed. `scripts/dev/check_lab_template.sh` and
 snapshot (`aws cloudformation get-template --template-stage Original`), empty
 `operations`, and empty this list.
 
-Pending: alarms, 90-day logs and a monthly budget (Kanbus 9c2e441f). Not deployed. Nothing is replaced or deleted, and throttling and concurrency are unchanged.
+Pending: a canary decision every 15 minutes (Kanbus ed3907e9). Not deployed. It needs the new worker code and it needs the alarms below.
+
+`CanaryBindingId` defaults to empty, which creates nothing, so this can be deployed before the canary run exists. To turn the canary on:
+
+1. In the lab, create a run of its own with one cheap yes/no classifier. No site's run or output is used, and nobody votes in it.
+2. Add it to `StandingRuns` as a standing run whose only binding is the canary binding.
+3. Deploy with `CanaryBindingId` set to that binding id, with `AllowLive` true.
+
+The alarm fires when no canary decision has completed for 45 minutes. Each canary is a real provider call (96 a day, each with one short synthetic item) and one more stored job and item in the canary run.
+
+Operations:
+
+- `/Conditions/HasCanary`
+- `/Parameters/CanaryBindingId`
+- `/Resources/CanaryDecisionAlarm`
+- `/Resources/CanaryDecisionPermission`
+- `/Resources/CanaryDecisionSchedule`
+- `/Resources/WorkerFunction/Properties/Environment/Variables/CYCLOTRON_CANARY_BINDING`
+
+Also pending: alarms, 90-day logs and a monthly budget (Kanbus 9c2e441f). Not deployed. Nothing is replaced or deleted, and throttling and concurrency are unchanged.
 
 The deployer must supply two parameter values that have no deployed value to reuse (`UsePreviousValue` cannot be used for them):
 
