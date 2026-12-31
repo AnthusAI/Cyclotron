@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 
 from .lab_decisions import _parallel
 from .publication_lab import criteria_fingerprint
+from .vote_examples import RECORDER_KINDS, recorder_kind
 
 SCHEMA = "cyclotron-classifier-report/v1"
 LEARNING_WAITING = "no retraining has been due yet; each site retrains when its votes are worth it"
@@ -20,7 +21,7 @@ NO_SNAPSHOT = "no decision has completed for this binding yet"
 
 
 def binding_votes(store, run_id, binding):
-    """The item revisions this binding's editors voted on, as (output, item id, item revision)."""
+    """The item revisions this binding's editors voted on, each as (output, item id, item revision), with who recorded it last."""
     votes = {}
     for event in store.all_events(run_id):
         payload = event.get("payload") or {}
@@ -29,11 +30,12 @@ def binding_votes(store, run_id, binding):
             and payload.get("publicationId") == binding.publication_id
             and payload.get("output") in binding.outputs
         ):
-            votes[(payload["output"], payload["itemId"], payload["itemRevision"])] = True
-    return list(votes)
+            vote = (payload["output"], payload["itemId"], payload["itemRevision"])
+            votes[vote] = recorder_kind((payload.get("recordedBy") or {}).get("kind"))
+    return list(votes.items())
 
 
-def scored_vote(store, list_id, vote):
+def scored_vote(store, list_id, vote, recorded_by="unknown"):
     """The current vote and the decision recorded for it, or None when the vote was retracted."""
     output, item_id, revision = vote
     current = [row for row in store.item_labels(list_id, item_id, revision) if row["classifier_id"] == output]
@@ -47,6 +49,7 @@ def scored_vote(store, list_id, vote):
             break
     return {
         "output": output,
+        "recordedBy": recorded_by,
         "label": row["label"],
         "classifierRevision": row["classifier_revision"],
         "day": row["created_at"][:10],
@@ -69,6 +72,9 @@ def agreement(votes):
         **_scores(votes),
         "byClassifierRevision": [{"classifierRevision": k, **_scores(by_revision[k])} for k in sorted(by_revision)],
         "byDay": [{"day": k, **_scores(by_day[k])} for k in sorted(by_day)],
+        "byRecorder": {
+            kind: _scores([vote for vote in votes if recorder_kind(vote.get("recordedBy")) == kind]) for kind in RECORDER_KINDS
+        },
     }
 
 
@@ -83,6 +89,7 @@ def learning_state(retraining, output):
             "id": row["id"],
             "adoption": row.get("adoption"),
             "acceptance": row["report"][output]["acceptance"],
+            "agreementByRecorder": row["report"][output].get("agreementByRecorder"),
             "calls": row.get("calls"),
         }
         for row in retraining["history"]
@@ -134,7 +141,7 @@ def classifier_report(store, run, binding, snapshot, retraining=None):
     """The report for every output of the binding. ``snapshot`` is its newest status snapshot, or None;
     ``retraining`` is the run's retraining state, or None before its first check."""
     list_id = run["config"].get("item_list_id")
-    scored = _parallel(lambda vote: scored_vote(store, list_id, vote), binding_votes(store, run["id"], binding))
+    scored = _parallel(lambda entry: scored_vote(store, list_id, *entry), binding_votes(store, run["id"], binding))
     statuses = (snapshot or {}).get("classifiers") or {}
     return {
         "schema": SCHEMA,

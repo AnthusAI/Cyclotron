@@ -111,3 +111,25 @@ def test_an_accepted_iteration_is_refused_when_it_is_significantly_worse_on_a_gr
     few = {"nearEmpty": {"compared": 29, "significantlyWorse": True}, "fuller": {"compared": 40, "significantlyWorse": False}}
     assert refuse_when_a_group_lost(accepted, few) == accepted
     assert refuse_when_a_group_lost({"accepted": False}, lost) == {"accepted": False}
+
+
+def test_both_versions_are_reported_apart_for_each_kind_of_recorder():
+    from .iteration_acceptance import agreement_by_recorder
+
+    rows = [
+        Vote("one", "a", {}, "include", recorded_by="person"),
+        Vote("one", "b", {}, "include", recorded_by="agent"),
+        Vote("one", "c", {}, "include"),
+    ]
+    report = agreement_by_recorder(rows, {"a": "include", "b": "exclude", "c": "exclude"}, dict.fromkeys("abc", "include"))
+    assert report["person"] == {"votes": 1, "compared": 1, "incomingAgreed": 1, "candidateAgreed": 1}
+    assert report["agent"] == {"votes": 1, "compared": 1, "incomingAgreed": 0, "candidateAgreed": 1}
+    assert report["unknown"]["votes"] == 1 and report["automatic"]["votes"] == 0
+
+
+def test_an_output_with_no_agent_votes_reports_none_for_agents():
+    from .iteration_acceptance import agreement_by_recorder
+
+    rows = [Vote("one", "a", {}, "include", recorded_by="person")]
+    report = agreement_by_recorder(rows, {"a": "include"}, {"a": "include"})
+    assert report["agent"] == {"votes": 0, "compared": 0, "incomingAgreed": 0, "candidateAgreed": 0}

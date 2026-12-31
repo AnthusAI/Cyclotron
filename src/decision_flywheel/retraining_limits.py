@@ -4,9 +4,8 @@ from datetime import datetime
 from math import ceil
 
 from .request_composition import DECISION_REQUEST_BYTES
+from .retraining_spend import BYTES_PER_TOKEN, TYPESAFE_DECISIONS, price
 
-DECISION_INPUT_DOLLARS_PER_MILLION_TOKENS = 0.042
-BYTES_PER_TOKEN = 4
 REQUESTS_PER_VOTE_FOR_A_DUE_OUTPUT_AT_LEAST = 1.25
 REQUESTS_PER_VOTE_FOR_THE_FINAL_REFIT = 1.0
 REQUESTS_PER_VOTE_FOR_OPTIMIZER_TRIALS = 2.5
@@ -17,7 +16,9 @@ REQUESTS_PER_HELD_OUT_ITEM = 2
 
 
 class EstimatedCostOverTheCap(RuntimeError):
-    pass
+    def __init__(self, message, estimate=None):
+        super().__init__(message)
+        self.failure_details = {"estimate": estimate}
 
 
 def estimate_decision_cost(
@@ -60,14 +61,15 @@ def estimate_decision_cost(
     tokens_per_request = DECISION_REQUEST_BYTES // BYTES_PER_TOKEN
     return {
         "requests": requests,
-        "dollars": round(requests * tokens_per_request * DECISION_INPUT_DOLLARS_PER_MILLION_TOKENS / 1_000_000, 2),
+        "dollars": round(price(TYPESAFE_DECISIONS, requests * tokens_per_request), 2),
     }
 
 
 def refuse_when_over_the_cap(estimate, maximum_dollars):
     if maximum_dollars is not None and estimate["dollars"] > maximum_dollars:
         raise EstimatedCostOverTheCap(
-            f"estimated ${estimate['dollars']} for {estimate['requests']} requests, over the ${maximum_dollars} cap"
+            f"estimated ${estimate['dollars']} for {estimate['requests']} requests, over the ${maximum_dollars} cap",
+            estimate,
         )
 
 
@@ -92,7 +94,7 @@ def run_seconds_from(environment, default):
 
 
 def maximum_dollars_from(environment):
-    """``CYCLOTRON_RETRAIN_MAXIMUM_DOLLARS``: the estimated decision cost above which a task refuses to start; None for no cap."""
+    """``CYCLOTRON_RETRAIN_MAXIMUM_DOLLARS``: the most a task may spend on all providers together, by estimate; None for no cap."""
     return _number(environment, "CYCLOTRON_RETRAIN_MAXIMUM_DOLLARS", float, None)
 
 
