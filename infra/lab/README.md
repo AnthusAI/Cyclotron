@@ -33,10 +33,10 @@ reviewed change.
 
 | Logical id | Type | What it is |
 |---|---|---|
-| `BffFunction` | Lambda | `cyclotron-console-bff`, python3.13 x86_64, 1024 MB, 28 s, handler `decision_flywheel.cloud_entry.bff_handler`. Serves every HTTP API route. |
-| `WorkerFunction` | Lambda | `cyclotron-console-worker`, 1024 MB, 180 s, handler `decision_flywheel.cloud_entry.worker_handler`. Consumes the command queue (`WorkerFunctionCommands`: batch 1, max concurrency 2, partial-batch failure reporting). |
+| `BffFunction` | Lambda | `cyclotron-console-bff`, python3.13 x86_64, 3008 MB, 28 s, handler `decision_flywheel.cloud_entry.bff_handler`. Serves every HTTP API route. |
+| `WorkerFunction` | Lambda | `cyclotron-console-worker`, 3008 MB, 900 s, handler `decision_flywheel.cloud_entry.worker_handler`. Consumes the command queue (`WorkerFunctionCommands`: batch 1, max concurrency 2, partial-batch failure reporting). |
 | `BffLogGroup`, `WorkerLogGroup` | Logs | `/aws/lambda/cyclotron-console-{bff,worker}`, 14-day retention. |
-| `ConsoleApi` + `ConsoleApiApiGatewayDefaultStage` | API Gateway v2 (HTTP) | Routes (all to the BFF, payload format 2.0): `ANY /`, `ANY /{proxy+}` (no auth at the gateway; the BFF does its own OAuth/session auth) and `ANY /machine/{proxy+}` with `AWS_IAM` (SigV4). `$default` stage, auto-deploy, throttle 5 rps / burst 10. |
+| `ConsoleApi` + `ConsoleApiApiGatewayDefaultStage` | API Gateway v2 (HTTP) | Routes (all to the BFF, payload format 2.0): `ANY /`, `ANY /{proxy+}` (no auth at the gateway; the BFF does its own OAuth/session auth) and `ANY /machine/{proxy+}` with `AWS_IAM` (SigV4). `$default` stage, auto-deploy, throttle 10,000 rps / burst 5,000 (the account quota). |
 | `BffFunctionRootPermission`, `...ProxyPermission`, `...MachinePermission` | Lambda permissions | Let API Gateway invoke the BFF for `/`, `/*`, `/machine/*`. |
 | `BooksBucket` | S3 | `cyclotron-console-books-<account>-<region>`: console payloads and coordination objects. Versioned, SSE-S3, public access blocked, `Retain`. |
 | `AuthBucket` | S3 | `cyclotron-console-auth-<account>-<region>`: OAuth session payloads. Same hardening. |
