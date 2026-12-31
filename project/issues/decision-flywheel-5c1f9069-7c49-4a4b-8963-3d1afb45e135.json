@@ -1,0 +1,25 @@
+{
+  "id": "decision-flywheel-5c1f9069-7c49-4a4b-8963-3d1afb45e135",
+  "title": "The retrain cost cap counts every paid call, not only TypeSafe input tokens",
+  "description": "CYCLOTRON_RETRAIN_MAXIMUM_DOLLARS (10 in infra/lab/template.yaml) prices TypeSafe input tokens only (verified in the 2026-12-24 review, reported unchanged 2026-12-28). Output tokens and all OpenAI calls (optimizer, root cause, embeddings) are outside it, on a small balance shared with Papyrus. Make the cap a ceiling on the estimated cost of every provider call the retrain makes, checked before each paid call, with per-provider prices in one table; the run record must show estimated spend per provider. A run that would pass the cap stops and saves its progress. Also record `at` on a refused run so the hours-between check counts it (the 12-24 review found refused runs carry no time). Done when specs cover: cap reached by OpenAI calls alone, output tokens counted, refused run spaced.\n\nSource: inversion review of 2026-12-31, https://claude.ai/artifact/XTdjFQ743BbK6tB9kRwfnL .",
+  "type": "bug",
+  "status": "open",
+  "priority": 1,
+  "assignee": null,
+  "creator": null,
+  "parent": "decision-flywheel-4335e2a8-ae41-4829-9f7a-24ca374eca69",
+  "labels": [],
+  "dependencies": [],
+  "comments": [],
+  "created_at": "2026-12-31T21:10:20.942892Z",
+  "updated_at": "2026-12-31T21:10:20.943249Z",
+  "closed_at": null,
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {},
+  "agent": {
+    "platform": "claude-code",
+    "model": "claude-fable-5-2",
+    "name": "inversion-review-planner"
+  }
+}

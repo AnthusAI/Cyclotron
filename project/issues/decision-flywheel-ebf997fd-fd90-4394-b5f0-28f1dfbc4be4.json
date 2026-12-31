@@ -1,0 +1,25 @@
+{
+  "id": "decision-flywheel-ebf997fd-fd90-4394-b5f0-28f1dfbc4be4",
+  "title": "Bump the Kanbus pin so a fresh checkout can read the board",
+  "description": "pyproject.toml pins kanbus==0.33.0, which fails on the current .kanbus.yml with 'unknown configuration fields'. 0.41.0 reads and writes the board (used to file this issue). Bump the pin, install the hook dependency that 0.41.0 warns about (`No module named 'gherkin'` from the policy-guidance hook) or fix the hook, and confirm `kanbus list` and `kanbus create` work from a clean virtual environment made with the repo's documented install command.\n\nSource: inversion review of 2026-12-31, https://claude.ai/artifact/XTdjFQ743BbK6tB9kRwfnL .",
+  "type": "task",
+  "status": "open",
+  "priority": 1,
+  "assignee": null,
+  "creator": null,
+  "parent": "decision-flywheel-4335e2a8-ae41-4829-9f7a-24ca374eca69",
+  "labels": [],
+  "dependencies": [],
+  "comments": [],
+  "created_at": "2026-12-31T21:10:23.322764Z",
+  "updated_at": "2026-12-31T21:10:23.323124Z",
+  "closed_at": null,
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {},
+  "agent": {
+    "platform": "claude-code",
+    "model": "claude-fable-5-2",
+    "name": "inversion-review-planner"
+  }
+}

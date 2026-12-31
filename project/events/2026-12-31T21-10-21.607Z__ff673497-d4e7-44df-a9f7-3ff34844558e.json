@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "event_id": "ff673497-d4e7-44df-a9f7-3ff34844558e",
+  "issue_id": "decision-flywheel-9c2e441f-d3f7-43bf-88e2-9ebc3a0bb545",
+  "event_type": "issue_created",
+  "occurred_at": "2026-12-31T21:10:21.607Z",
+  "actor_id": "unknown",
+  "payload": {
+    "title": "Prepare the lab's alarms, log retention and budget as pending template changes",
+    "description": "The stack template (infra/lab/template.yaml) has one alarm (StuckRunAlarm) whose topic has no subscription, three log groups at 14 days, and no budget. Prepare, as pending changes only (follow infra/lab/pending-changes.md and pending-changes.json so scripts/dev/check_lab_template.sh and tests/lab_template_test.py pass):\n1. A stack parameter for an alert email and an SNS subscription of it to StuckRunTopic (condition: only when the parameter is set).\n2. Alarms to the same topic: any visible message in CommandDLQ; worker function Errors above zero for 3 of 5 five-minute periods; BFF 5xx rate.\n3. RetentionInDays 90 on the three log groups.\n4. An AWS::Budgets::Budget for the Product=cyclotron tag with email alerts at 50, 80 and 100 percent; the monthly amount is a parameter with no default so the deployer must choose it.\nDo NOT change throttling or concurrency here (separate decision for Ryan) and do NOT deploy: deploys are hand-run from Ryan's Mac with his go-ahead. Supersedes the template part of decision-flywheel-913c83bd (Subscribe someone to StuckRunTopic) and of 199095b7 (Budget, alarms and caps); link them. Done when `make check` passes and pending-changes.md lists the operations in plain words, including the two parameter values the deployer must supply.\n\nSource: inversion review of 2026-12-31, https://claude.ai/artifact/XTdjFQ743BbK6tB9kRwfnL .",
+    "issue_type": "story",
+    "status": "open",
+    "priority": 1,
+    "assignee": null,
+    "parent": "decision-flywheel-4335e2a8-ae41-4829-9f7a-24ca374eca69",
+    "labels": [],
+    "agent": {
+      "platform": "claude-code",
+      "model": "claude-fable-5-2",
+      "name": "inversion-review-planner"
+    }
+  }
+}
