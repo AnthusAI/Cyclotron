@@ -14,7 +14,8 @@ license = {text = "MIT"}
 dev = ["decision-flywheel[reviewer,accounts,accounts-cloud,priming]", "ruff>=0.15.5,<0.16", "pytest>=8,<9.2", "pytest-bdd>=8,<9", "fastapi>=0.115,<1", "strawberry-graphql[fastapi]>=0.280,<1", "httpx>=0.27,<1"]
 tools = [
     "build>=1.2",
-    "kanbus==0.33.0",
+    "kanbus==0.41.0",
+    "gherkin-official>=29,<30",
     "python-semantic-release>=10,<11",
 ]
 jev = ["typesafe-sdk>=0.7,<0.8", "python-dotenv>=1,<2"]
