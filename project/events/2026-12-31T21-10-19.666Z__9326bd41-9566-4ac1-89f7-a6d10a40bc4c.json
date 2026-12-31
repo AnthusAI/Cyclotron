@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "event_id": "9326bd41-9566-4ac1-89f7-a6d10a40bc4c",
+  "issue_id": "decision-flywheel-fad08e95-b692-487f-b048-d61ce4c6d6b3",
+  "event_type": "issue_created",
+  "occurred_at": "2026-12-31T21:10:19.666Z",
+  "actor_id": "unknown",
+  "payload": {
+    "title": "Report agreement apart for votes recorded by people and by agents",
+    "description": "1,372 of 1,876 Machines on Machines rejections were recorded by an agent (reported 2026-12-23). The retrain already carries recordedBy on each vote (src/decision_flywheel/retraining.py) and already reports near-empty and fuller items apart (agreement_by_content in iteration_acceptance.py). Add the same split by recorder kind (person, agent, unknown) to the retrain report and to the machine `report` operation, for incoming and candidate. Reporting only: do not change which votes are learned from or the acceptance rule. Done when specs cover all three kinds and an output with no agent votes.\n\nSource: inversion review of 2026-12-31, https://claude.ai/artifact/XTdjFQ743BbK6tB9kRwfnL .",
+    "issue_type": "task",
+    "status": "open",
+    "priority": 2,
+    "assignee": null,
+    "parent": "decision-flywheel-4335e2a8-ae41-4829-9f7a-24ca374eca69",
+    "labels": [],
+    "agent": {
+      "platform": "claude-code",
+      "model": "claude-fable-5-2",
+      "name": "inversion-review-planner"
+    }
+  }
+}
