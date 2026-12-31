@@ -102,8 +102,17 @@ def current_retraining_state(runtime, store, account_id, run_id, item_list_id):
     return in_memory.read().value
 
 
+def voted_and_held_out_revisions(state):
+    voted = {(item_id, row["revision"]) for rows in state["votes"].values() for item_id, row in rows.items()}
+    held_out = {
+        (item_id, row["textRevision"])
+        for held_set in state.get("heldOut", {}).values()
+        for item_id, row in held_set["items"].items()
+    }
+    return sorted(voted | held_out)
+
+
 def voted_item_contents(store, item_list_id, state, workers=VOTE_LOAD_WORKERS):
-    wanted = sorted({(item_id, row["revision"]) for rows in state["votes"].values() for item_id, row in rows.items()})
     latest_item_content = getattr(store, "latest_item_content", None)
 
     def read(entry):
@@ -116,7 +125,7 @@ def voted_item_contents(store, item_list_id, state, workers=VOTE_LOAD_WORKERS):
         }
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        return list(pool.map(read, wanted))
+        return list(pool.map(read, voted_and_held_out_revisions(state)))
 
 
 def export_run(runtime, account_id, run_id, directory):

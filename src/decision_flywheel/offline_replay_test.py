@@ -12,6 +12,7 @@ from . import account_sessions_test
 from .iteration_learning_test import Luna
 from .offline_replay import REPORT_FILE, ReplayIncomplete, replay
 from .retraining import read_state
+from .retraining_held_out import FREEZE_ACTION, main_held_out
 from .retraining_test import SameProvider, prepared, scripted_embedding
 from .run_export import ReadOnlyHostedStores, ReadOnlyS3, export_run
 
@@ -48,9 +49,12 @@ class CountingModel(SameProvider):
         return await super().classify_many(*args, **kwargs)
 
 
-def exported_run(identity, monkeypatch, tmp_path):
+def exported_run(identity, monkeypatch, tmp_path, *, held_out=False):
     worker, _, _, account, _, target, *_ = prepared(identity, monkeypatch, 24)
     monkeypatch.undo()
+    if held_out:
+        freezing = {"CYCLOTRON_RETRAIN_ACTION": FREEZE_ACTION, "CYCLOTRON_RETRAIN_HELD_OUT_MINIMUM_TEXT_CHARACTERS": "0"}
+        main_held_out(worker, target, freezing)
     stores = ReadOnlyHostedStores(worker.s3, worker.config.books_bucket, worker.config.account)
     summary = export_run(stores, account, target.run_id, tmp_path / "export")
     return worker, account, target, summary
@@ -102,6 +106,13 @@ def test_a_replay_writes_the_retrain_report_and_a_repeat_makes_no_model_call(ide
     assert repeat["paidCalls"] == {"decision": 0, "optimizer": 0, "embedding": 0}
     assert repeat["report"]["rootCauses"]["alpha"]["status"] == "ran"
     assert without_identity_and_cost(repeat["report"]) == without_identity_and_cost(first["report"])
+
+
+def test_a_replay_scores_the_runs_frozen_held_out_set(identity, monkeypatch, tmp_path):
+    exported_run(identity, monkeypatch, tmp_path, held_out=True)
+    frozen = json.loads((tmp_path / "export" / "state.json").read_text())["heldOut"]["alpha"]["items"]
+    held_report = paid_replay(tmp_path, CountingModel(), "held")["report"]["report"]["alpha"]["heldOut"]
+    assert frozen and held_report["incoming"]["n"] == held_report["candidate"]["n"] == len(frozen)
 
 
 def test_a_replay_that_may_not_pay_stops_at_the_first_uncached_request_and_writes_no_report(identity, monkeypatch, tmp_path):
