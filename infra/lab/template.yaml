@@ -87,6 +87,20 @@ Parameters:
     Type: String
     Default: ''
     Description: OpenAI service account id the retraining role maps to (an identifier, not a secret); required when OpenAIAuthMode is workload_identity
+  AlertEmail:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^[^@\s]+@[^@\s]+$
+    Description: Address that receives alarm and budget email; empty subscribes nobody
+  MonthlyBudgetDollars:
+    Type: Number
+    MinValue: 1
+    Description: Monthly cost limit in US dollars for resources tagged Product=cyclotron
+  CanaryBindingId:
+    Type: String
+    Default: ''
+    AllowedPattern: ^$|^[A-Za-z0-9._:-]{1,128}$
+    Description: Binding id of the canary's own standing run in StandingRuns; empty creates no canary and no canary alarm
 Outputs:
   BackendOrigin:
     Value:
@@ -139,6 +153,193 @@ Resources:
       DatapointsToAlarm: 2
       Threshold: 20
       ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: breaching
+      AlarmActions:
+      - Ref: StuckRunTopic
+      OKActions:
+      - Ref: StuckRunTopic
+  StuckRunTopicEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlertEmail
+    Properties:
+      TopicArn:
+        Ref: StuckRunTopic
+      Protocol: email
+      Endpoint:
+        Ref: AlertEmail
+  CommandDeadLetterAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: A command was delivered three times without success and is waiting in the dead-letter queue.
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+      - Name: QueueName
+        Value:
+          Fn::GetAtt:
+          - CommandDLQ
+          - QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - Ref: StuckRunTopic
+      OKActions:
+      - Ref: StuckRunTopic
+  WorkerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The worker function raised errors in three of the last five five-minute periods.
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+      - Name: FunctionName
+        Value:
+          Ref: WorkerFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 5
+      DatapointsToAlarm: 3
+      Threshold: 0
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - Ref: StuckRunTopic
+      OKActions:
+      - Ref: StuckRunTopic
+  ConsoleApiServerErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: More than 5 percent of API requests answered 5xx in three of the last five five-minute periods.
+      Metrics:
+      - Id: server_errors
+        ReturnData: false
+        MetricStat:
+          Metric:
+            Namespace: AWS/ApiGateway
+            MetricName: 5xx
+            Dimensions:
+            - Name: ApiId
+              Value:
+                Ref: ConsoleApi
+            - Name: Stage
+              Value: $default
+          Period: 300
+          Stat: Sum
+      - Id: requests
+        ReturnData: false
+        MetricStat:
+          Metric:
+            Namespace: AWS/ApiGateway
+            MetricName: Count
+            Dimensions:
+            - Name: ApiId
+              Value:
+                Ref: ConsoleApi
+            - Name: Stage
+              Value: $default
+          Period: 300
+          Stat: Sum
+      - Id: server_error_percent
+        Expression: IF(requests > 0, 100 * FILL(server_errors, 0) / requests, 0)
+        Label: 5xx percent of requests
+        ReturnData: true
+      EvaluationPeriods: 5
+      DatapointsToAlarm: 3
+      Threshold: 5
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+      - Ref: StuckRunTopic
+      OKActions:
+      - Ref: StuckRunTopic
+  MonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: cyclotron-monthly
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount:
+            Ref: MonthlyBudgetDollars
+          Unit: USD
+        CostFilters:
+          TagKeyValue:
+          - user:Product$cyclotron
+      NotificationsWithSubscribers:
+        Fn::If:
+        - HasAlertEmail
+        - - Notification:
+              NotificationType: ACTUAL
+              ComparisonOperator: GREATER_THAN
+              Threshold: 50
+              ThresholdType: PERCENTAGE
+            Subscribers:
+            - SubscriptionType: EMAIL
+              Address:
+                Ref: AlertEmail
+          - Notification:
+              NotificationType: ACTUAL
+              ComparisonOperator: GREATER_THAN
+              Threshold: 80
+              ThresholdType: PERCENTAGE
+            Subscribers:
+            - SubscriptionType: EMAIL
+              Address:
+                Ref: AlertEmail
+          - Notification:
+              NotificationType: ACTUAL
+              ComparisonOperator: GREATER_THAN
+              Threshold: 100
+              ThresholdType: PERCENTAGE
+            Subscribers:
+            - SubscriptionType: EMAIL
+              Address:
+                Ref: AlertEmail
+        - Ref: AWS::NoValue
+  CanaryDecisionSchedule:
+    Type: AWS::Events::Rule
+    Condition: HasCanary
+    Properties:
+      Description: Every 15 minutes, send one synthetic decision to the canary run
+      ScheduleExpression: rate(15 minutes)
+      State: ENABLED
+      Targets:
+      - Id: canary-decision
+        Arn:
+          Fn::GetAtt:
+          - WorkerFunction
+          - Arn
+        Input: '{"operation":"canary"}'
+  CanaryDecisionPermission:
+    Type: AWS::Lambda::Permission
+    Condition: HasCanary
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName:
+        Ref: WorkerFunction
+      Principal: events.amazonaws.com
+      SourceArn:
+        Fn::GetAtt:
+        - CanaryDecisionSchedule
+        - Arn
+  CanaryDecisionAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: HasCanary
+    Properties:
+      AlarmDescription: No canary decision has completed for 45 minutes.
+      Namespace: Cyclotron/Lab
+      MetricName: CanaryReceipts
+      Statistic: Sum
+      Period: 900
+      EvaluationPeriods: 3
+      DatapointsToAlarm: 3
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
       TreatMissingData: breaching
       AlarmActions:
       - Ref: StuckRunTopic
@@ -326,7 +527,7 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: /aws/lambda/cyclotron-console-bff
-      RetentionInDays: 14
+      RetentionInDays: 90
   WorkerRole:
     Type: AWS::IAM::Role
     Properties:
@@ -454,7 +655,7 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: /aws/lambda/cyclotron-console-worker
-      RetentionInDays: 14
+      RetentionInDays: 90
   LabVerifierRole:
     Type: AWS::IAM::Role
     Properties:
@@ -760,6 +961,11 @@ Resources:
             - Ref: AWS::NoValue
           CYCLOTRON_PREDICTION_MODEL:
             Ref: PredictionModel
+          CYCLOTRON_CANARY_BINDING:
+            Fn::If:
+            - HasCanary
+            - Ref: CanaryBindingId
+            - Ref: AWS::NoValue
           CYCLOTRON_DECISION_EVENT_BUS_ARN:
             Ref: DecisionEventBusArn
           CYCLOTRON_RETRAIN_CLUSTER:
@@ -901,7 +1107,7 @@ Resources:
     Type: AWS::Logs::LogGroup
     Properties:
       LogGroupName: /ecs/cyclotron-retraining
-      RetentionInDays: 14
+      RetentionInDays: 90
   RetrainingExecutionRole:
     Type: AWS::IAM::Role
     Properties:
@@ -1142,6 +1348,16 @@ Conditions:
     Fn::Equals:
     - Ref: LabVerifierEnabled
     - 'true'
+  HasAlertEmail:
+    Fn::Not:
+    - Fn::Equals:
+      - Ref: AlertEmail
+      - ''
+  HasCanary:
+    Fn::Not:
+    - Fn::Equals:
+      - Ref: CanaryBindingId
+      - ''
   HasCliBroker:
     Fn::Not:
     - Fn::Equals:

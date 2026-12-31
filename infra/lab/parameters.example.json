@@ -7,5 +7,8 @@
   {"ParameterKey": "MachineCallerRoleArn", "ParameterValue": "arn:aws:iam::123456789012:role/example-caller-role"},
   {"ParameterKey": "StandingRuns", "ParameterValue": "[{\"accountId\":\"EXAMPLE-ACCOUNT-ID\",\"runId\":\"EXAMPLE-RUN-ID\",\"modelIdentity\":\"jev:jev-1.13.0\",\"standing\":true,\"bindings\":[{\"bindingId\":\"example-binding\",\"outputs\":[\"example-output\"],\"revision\":\"1\"}],\"pendingOutputs\":[]}]"},
   {"ParameterKey": "AllowLive", "ParameterValue": "false"},
-  {"ParameterKey": "PredictionModel", "ParameterValue": "jev-1.13.0"}
+  {"ParameterKey": "PredictionModel", "ParameterValue": "jev-1.13.0"},
+  {"ParameterKey": "AlertEmail", "ParameterValue": "alerts@example.com"},
+  {"ParameterKey": "MonthlyBudgetDollars", "ParameterValue": "100"},
+  {"ParameterKey": "CanaryBindingId", "ParameterValue": ""}
 ]
