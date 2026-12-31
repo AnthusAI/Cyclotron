@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "event_id": "2f0fdcbe-6e6a-468e-a067-77e5762d2366",
+  "issue_id": "decision-flywheel-3309182a-aaa0-48f0-87af-6af1963370ae",
+  "event_type": "state_transition",
+  "occurred_at": "2026-12-31T21:33:21.375Z",
+  "actor_id": "unknown",
+  "payload": {
+    "from_status": "open",
+    "to_status": "closed"
+  }
+}
