@@ -3,20 +3,36 @@
   "title": "Report agreement apart for votes recorded by people and by agents",
   "description": "1,372 of 1,876 Machines on Machines rejections were recorded by an agent (reported 2026-12-23). The retrain already carries recordedBy on each vote (src/decision_flywheel/retraining.py) and already reports near-empty and fuller items apart (agreement_by_content in iteration_acceptance.py). Add the same split by recorder kind (person, agent, unknown) to the retrain report and to the machine `report` operation, for incoming and candidate. Reporting only: do not change which votes are learned from or the acceptance rule. Done when specs cover all three kinds and an output with no agent votes.\n\nSource: inversion review of 2026-12-31, https://claude.ai/artifact/XTdjFQ743BbK6tB9kRwfnL .",
   "type": "task",
-  "status": "open",
+  "status": "closed",
   "priority": 2,
   "assignee": null,
   "creator": null,
   "parent": "decision-flywheel-4335e2a8-ae41-4829-9f7a-24ca374eca69",
   "labels": [],
   "dependencies": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "e77b0e3c-2a8c-45a4-87d4-d85180609cca",
+      "author": "unknown",
+      "text": "Done: merged in PR #280.",
+      "created_at": "2026-12-31T22:00:51.035338Z",
+      "comment_type": "default",
+      "agent": {
+        "platform": "claude-code",
+        "model": "claude-sonnet-5-6",
+        "name": "tracker-cleanup"
+      }
+    }
+  ],
   "created_at": "2026-12-31T21:10:19.666170Z",
-  "updated_at": "2026-12-31T21:10:19.666509Z",
-  "closed_at": null,
+  "updated_at": "2026-12-31T22:00:51.477146Z",
+  "closed_at": "2026-12-31T22:00:51.476801Z",
   "right_now_summary": null,
   "right_now_updated_at": null,
-  "custom": {},
+  "custom": {
+    "project_label": "decision-flywheel",
+    "source": "shared"
+  },
   "agent": {
     "platform": "claude-code",
     "model": "claude-fable-5-2",
