@@ -1,0 +1,25 @@
+{
+  "id": "decision-flywheel-68b6cf2f-d76c-4ed2-956e-8e6723fd8aa9",
+  "title": "A frozen held-out set that no retrain ever learns from",
+  "description": "Problem: the votes that judge a new version are chosen by a hash of the item id (src/decision_flywheel/iteration_learning.py), so the same quarter judges every retrain, and after an adoption the final refit can learn from them. There is no set that is never trained on, so the headline before-and-after number cannot come from retrain reports.\n\nBuild: a per-output frozen held-out list of vote identities, stored with the run, that (1) is excluded from every learning, root cause, optimizer and refit step, (2) is never part of the acceptance comparison either, and (3) is scored for the incoming and the candidate version in every retrain report, with a count and a confidence interval. Provide one operation to freeze the set from the current votes with a stated rule: votes recorded by a person (recordedBy kind), on items above the near-empty threshold (300 characters), a fixed share per label, chosen by a seeded hash so it is reproducible. Freezing twice must refuse unless explicitly extended; later votes may be added to the set only by an explicit extend call.\n\nDone when: specs show that a frozen vote reaches no learning or refit input (assert on the requests built), the retrain report carries heldOut.incoming and heldOut.candidate with n and an interval, and docs/held-out-measurement.md describes the rule. Do not change today's acceptance rule. Draft PR; no release.\n\nSource: inversion review of 2026-12-31, https://claude.ai/artifact/XTdjFQ743BbK6tB9kRwfnL .",
+  "type": "story",
+  "status": "open",
+  "priority": 1,
+  "assignee": null,
+  "creator": null,
+  "parent": "decision-flywheel-4335e2a8-ae41-4829-9f7a-24ca374eca69",
+  "labels": [],
+  "dependencies": [],
+  "comments": [],
+  "created_at": "2026-12-31T21:10:19.216022Z",
+  "updated_at": "2026-12-31T21:10:19.216361Z",
+  "closed_at": null,
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {},
+  "agent": {
+    "platform": "claude-code",
+    "model": "claude-fable-5-2",
+    "name": "inversion-review-planner"
+  }
+}

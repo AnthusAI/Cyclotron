@@ -1,0 +1,25 @@
+{
+  "id": "decision-flywheel-86b0e6f4-fe1c-4505-a6ae-93d7bc08298a",
+  "title": "Fault-injection specs: a failure at any step between claim and receipt never stops the queue",
+  "description": "Every hosted incident from 10-28 to 12-14 was one more way a claimed job could fail without writing a receipt, each found in production (see infra/lab/pending-changes.md and PRs 203, 207, 209, 227, 229). Write one spec suite that, for each decision_phase step between claim and receipt (the step names are the decision_phase log lines), injects (a) an exception, (b) a transient S3 error, (c) a hang past the worker deadline, and asserts two things every time: a receipt exists for the job (failed is fine), and the next queued job starts. File a bug for each case that fails instead of fixing in the same PR, unless the fix is under about 20 lines. Done when the suite runs in `make test-all` and its matrix (step x fault) is printed in the spec names.\n\nSource: inversion review of 2026-12-31, https://claude.ai/artifact/XTdjFQ743BbK6tB9kRwfnL .",
+  "type": "story",
+  "status": "open",
+  "priority": 1,
+  "assignee": null,
+  "creator": null,
+  "parent": "decision-flywheel-4335e2a8-ae41-4829-9f7a-24ca374eca69",
+  "labels": [],
+  "dependencies": [],
+  "comments": [],
+  "created_at": "2026-12-31T21:10:22.476529Z",
+  "updated_at": "2026-12-31T21:10:22.476875Z",
+  "closed_at": null,
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {},
+  "agent": {
+    "platform": "claude-code",
+    "model": "claude-fable-5-2",
+    "name": "inversion-review-planner"
+  }
+}
