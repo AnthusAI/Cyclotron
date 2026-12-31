@@ -9,14 +9,22 @@
   "creator": null,
   "parent": "decision-flywheel-4335e2a8-ae41-4829-9f7a-24ca374eca69",
   "labels": [],
-  "dependencies": [],
+  "dependencies": [
+    {
+      "target": "decision-flywheel-ebf997fd-fd90-4394-b5f0-28f1dfbc4be4",
+      "type": "blocked-by"
+    }
+  ],
   "comments": [],
   "created_at": "2026-12-31T21:10:24.172516Z",
-  "updated_at": "2026-12-31T21:10:24.172818Z",
+  "updated_at": "2026-12-31T21:10:56.649552Z",
   "closed_at": null,
   "right_now_summary": null,
   "right_now_updated_at": null,
-  "custom": {},
+  "custom": {
+    "project_label": "decision-flywheel",
+    "source": "shared"
+  },
   "agent": {
     "platform": "claude-code",
     "model": "claude-fable-5-2",

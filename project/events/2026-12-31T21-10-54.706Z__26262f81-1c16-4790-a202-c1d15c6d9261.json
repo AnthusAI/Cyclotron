@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "event_id": "26262f81-1c16-4790-a202-c1d15c6d9261",
+  "issue_id": "decision-flywheel-f7271093-1dc1-42d5-a252-9f9e621c2148",
+  "event_type": "dependency_added",
+  "occurred_at": "2026-12-31T21:10:54.706Z",
+  "actor_id": "unknown",
+  "payload": {
+    "dependency_type": "blocked-by",
+    "target_id": "decision-flywheel-3309182a-aaa0-48f0-87af-6af1963370ae"
+  }
+}
