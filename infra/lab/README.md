@@ -97,6 +97,8 @@ template matches. Changing any is a reviewed change:
 | `AllowLive` | `CYCLOTRON_ALLOW_LIVE`. `true` permits live provider calls; default `false`. The stack description still says "live providers disabled". |
 | `PredictionModel` | `CYCLOTRON_PREDICTION_MODEL`, default `jev-1.13.0`. |
 | `LabVerifierEnabled` | `'true'` or `'false'`, default `'false'` (pending). When `true` the BFF gets `CYCLOTRON_LAB_VERIFIER_ROLE_ARN` and `CYCLOTRON_ACCOUNTS_API_URL`; `false` leaves both unset. |
+| `AlertEmail` | Address subscribed to `StuckRunTopic` and notified by the budget. Empty (default) notifies nobody (pending). |
+| `MonthlyBudgetDollars` | Monthly limit of the `cyclotron-monthly` budget, in US dollars. No default (pending). |
 
 No parameter is secret; the provider key lives in Secrets Manager. Deployed values
 include ids and ARNs (pool id, client id, a caller role ARN in another account),

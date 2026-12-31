@@ -24,6 +24,325 @@
         "Name": "CYCLOTRON_RETRAIN_FINAL_REFIT",
         "Value": "0"
       }
+    },
+    {
+      "op": "add",
+      "path": "/Parameters/AlertEmail",
+      "value": {
+        "Type": "String",
+        "Default": "",
+        "AllowedPattern": "^$|^[^@\\s]+@[^@\\s]+$",
+        "Description": "Address that receives alarm and budget email; empty subscribes nobody"
+      }
+    },
+    {
+      "op": "add",
+      "path": "/Parameters/MonthlyBudgetDollars",
+      "value": {
+        "Type": "Number",
+        "MinValue": 1,
+        "Description": "Monthly cost limit in US dollars for resources tagged Product=cyclotron"
+      }
+    },
+    {
+      "op": "add",
+      "path": "/Conditions/HasAlertEmail",
+      "value": {
+        "Fn::Not": [
+          {
+            "Fn::Equals": [
+              {
+                "Ref": "AlertEmail"
+              },
+              ""
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "op": "add",
+      "path": "/Resources/StuckRunTopicEmailSubscription",
+      "value": {
+        "Type": "AWS::SNS::Subscription",
+        "Condition": "HasAlertEmail",
+        "Properties": {
+          "TopicArn": {
+            "Ref": "StuckRunTopic"
+          },
+          "Protocol": "email",
+          "Endpoint": {
+            "Ref": "AlertEmail"
+          }
+        }
+      }
+    },
+    {
+      "op": "add",
+      "path": "/Resources/CommandDeadLetterAlarm",
+      "value": {
+        "Type": "AWS::CloudWatch::Alarm",
+        "Properties": {
+          "AlarmDescription": "A command was delivered three times without success and is waiting in the dead-letter queue.",
+          "Namespace": "AWS/SQS",
+          "MetricName": "ApproximateNumberOfMessagesVisible",
+          "Dimensions": [
+            {
+              "Name": "QueueName",
+              "Value": {
+                "Fn::GetAtt": [
+                  "CommandDLQ",
+                  "QueueName"
+                ]
+              }
+            }
+          ],
+          "Statistic": "Maximum",
+          "Period": 300,
+          "EvaluationPeriods": 1,
+          "Threshold": 0,
+          "ComparisonOperator": "GreaterThanThreshold",
+          "TreatMissingData": "notBreaching",
+          "AlarmActions": [
+            {
+              "Ref": "StuckRunTopic"
+            }
+          ],
+          "OKActions": [
+            {
+              "Ref": "StuckRunTopic"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "add",
+      "path": "/Resources/WorkerErrorsAlarm",
+      "value": {
+        "Type": "AWS::CloudWatch::Alarm",
+        "Properties": {
+          "AlarmDescription": "The worker function raised errors in three of the last five five-minute periods.",
+          "Namespace": "AWS/Lambda",
+          "MetricName": "Errors",
+          "Dimensions": [
+            {
+              "Name": "FunctionName",
+              "Value": {
+                "Ref": "WorkerFunction"
+              }
+            }
+          ],
+          "Statistic": "Sum",
+          "Period": 300,
+          "EvaluationPeriods": 5,
+          "DatapointsToAlarm": 3,
+          "Threshold": 0,
+          "ComparisonOperator": "GreaterThanThreshold",
+          "TreatMissingData": "notBreaching",
+          "AlarmActions": [
+            {
+              "Ref": "StuckRunTopic"
+            }
+          ],
+          "OKActions": [
+            {
+              "Ref": "StuckRunTopic"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "add",
+      "path": "/Resources/ConsoleApiServerErrorsAlarm",
+      "value": {
+        "Type": "AWS::CloudWatch::Alarm",
+        "Properties": {
+          "AlarmDescription": "More than 5 percent of API requests answered 5xx in three of the last five five-minute periods.",
+          "Metrics": [
+            {
+              "Id": "server_errors",
+              "ReturnData": false,
+              "MetricStat": {
+                "Metric": {
+                  "Namespace": "AWS/ApiGateway",
+                  "MetricName": "5xx",
+                  "Dimensions": [
+                    {
+                      "Name": "ApiId",
+                      "Value": {
+                        "Ref": "ConsoleApi"
+                      }
+                    },
+                    {
+                      "Name": "Stage",
+                      "Value": "$default"
+                    }
+                  ]
+                },
+                "Period": 300,
+                "Stat": "Sum"
+              }
+            },
+            {
+              "Id": "requests",
+              "ReturnData": false,
+              "MetricStat": {
+                "Metric": {
+                  "Namespace": "AWS/ApiGateway",
+                  "MetricName": "Count",
+                  "Dimensions": [
+                    {
+                      "Name": "ApiId",
+                      "Value": {
+                        "Ref": "ConsoleApi"
+                      }
+                    },
+                    {
+                      "Name": "Stage",
+                      "Value": "$default"
+                    }
+                  ]
+                },
+                "Period": 300,
+                "Stat": "Sum"
+              }
+            },
+            {
+              "Id": "server_error_percent",
+              "Expression": "IF(requests > 0, 100 * FILL(server_errors, 0) / requests, 0)",
+              "Label": "5xx percent of requests",
+              "ReturnData": true
+            }
+          ],
+          "EvaluationPeriods": 5,
+          "DatapointsToAlarm": 3,
+          "Threshold": 5,
+          "ComparisonOperator": "GreaterThanThreshold",
+          "TreatMissingData": "notBreaching",
+          "AlarmActions": [
+            {
+              "Ref": "StuckRunTopic"
+            }
+          ],
+          "OKActions": [
+            {
+              "Ref": "StuckRunTopic"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "op": "add",
+      "path": "/Resources/MonthlyBudget",
+      "value": {
+        "Type": "AWS::Budgets::Budget",
+        "Properties": {
+          "Budget": {
+            "BudgetName": "cyclotron-monthly",
+            "BudgetType": "COST",
+            "TimeUnit": "MONTHLY",
+            "BudgetLimit": {
+              "Amount": {
+                "Ref": "MonthlyBudgetDollars"
+              },
+              "Unit": "USD"
+            },
+            "CostFilters": {
+              "TagKeyValue": [
+                "user:Product$cyclotron"
+              ]
+            }
+          },
+          "NotificationsWithSubscribers": {
+            "Fn::If": [
+              "HasAlertEmail",
+              [
+                {
+                  "Notification": {
+                    "NotificationType": "ACTUAL",
+                    "ComparisonOperator": "GREATER_THAN",
+                    "Threshold": 50,
+                    "ThresholdType": "PERCENTAGE"
+                  },
+                  "Subscribers": [
+                    {
+                      "SubscriptionType": "EMAIL",
+                      "Address": {
+                        "Ref": "AlertEmail"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "Notification": {
+                    "NotificationType": "ACTUAL",
+                    "ComparisonOperator": "GREATER_THAN",
+                    "Threshold": 80,
+                    "ThresholdType": "PERCENTAGE"
+                  },
+                  "Subscribers": [
+                    {
+                      "SubscriptionType": "EMAIL",
+                      "Address": {
+                        "Ref": "AlertEmail"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "Notification": {
+                    "NotificationType": "ACTUAL",
+                    "ComparisonOperator": "GREATER_THAN",
+                    "Threshold": 100,
+                    "ThresholdType": "PERCENTAGE"
+                  },
+                  "Subscribers": [
+                    {
+                      "SubscriptionType": "EMAIL",
+                      "Address": {
+                        "Ref": "AlertEmail"
+                      }
+                    }
+                  ]
+                }
+              ],
+              {
+                "Ref": "AWS::NoValue"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "op": "remove",
+      "path": "/Resources/BffLogGroup/Properties/RetentionInDays"
+    },
+    {
+      "op": "add",
+      "path": "/Resources/BffLogGroup/Properties/RetentionInDays",
+      "value": 90
+    },
+    {
+      "op": "remove",
+      "path": "/Resources/WorkerLogGroup/Properties/RetentionInDays"
+    },
+    {
+      "op": "add",
+      "path": "/Resources/WorkerLogGroup/Properties/RetentionInDays",
+      "value": 90
+    },
+    {
+      "op": "remove",
+      "path": "/Resources/RetrainingLogGroup/Properties/RetentionInDays"
+    },
+    {
+      "op": "add",
+      "path": "/Resources/RetrainingLogGroup/Properties/RetentionInDays",
+      "value": 90
     }
   ]
 }

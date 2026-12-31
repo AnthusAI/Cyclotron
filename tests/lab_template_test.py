@@ -15,6 +15,20 @@ REVIEWED_PENDING_PATHS: list[str] = [
     "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
     "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
     "/Resources/RetrainingTaskDefinition/Properties/ContainerDefinitions/0/Environment/-",
+    "/Parameters/AlertEmail",
+    "/Parameters/MonthlyBudgetDollars",
+    "/Conditions/HasAlertEmail",
+    "/Resources/StuckRunTopicEmailSubscription",
+    "/Resources/CommandDeadLetterAlarm",
+    "/Resources/WorkerErrorsAlarm",
+    "/Resources/ConsoleApiServerErrorsAlarm",
+    "/Resources/MonthlyBudget",
+    "/Resources/BffLogGroup/Properties/RetentionInDays",
+    "/Resources/BffLogGroup/Properties/RetentionInDays",
+    "/Resources/WorkerLogGroup/Properties/RetentionInDays",
+    "/Resources/WorkerLogGroup/Properties/RetentionInDays",
+    "/Resources/RetrainingLogGroup/Properties/RetentionInDays",
+    "/Resources/RetrainingLogGroup/Properties/RetentionInDays",
 ]
 VERIFIER_ARN = {"Fn::Sub": "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cyclotron-lab-verifier"}
 
@@ -233,6 +247,33 @@ def test_a_stuck_run_alarms_on_its_own_topic_with_no_address_in_the_template():
     assert "Subscription" not in template["Resources"]["StuckRunTopic"].get("Properties", {})
     assert template["Outputs"]["StuckRunTopicArn"] == {"Value": {"Ref": "StuckRunTopic"}}
     assert "@" not in json.dumps(template["Resources"]["StuckRunAlarm"])
+
+
+def test_every_alarm_reports_to_the_one_topic_that_the_alert_address_subscribes_to():
+    template = check.load_template()
+    resources = template["Resources"]
+    alarms = {name for name, resource in resources.items() if resource["Type"] == "AWS::CloudWatch::Alarm"}
+    assert alarms == {"StuckRunAlarm", "CommandDeadLetterAlarm", "WorkerErrorsAlarm", "ConsoleApiServerErrorsAlarm"}
+    for name in alarms:
+        assert resources[name]["Properties"]["AlarmActions"] == [{"Ref": "StuckRunTopic"}]
+    subscription = resources["StuckRunTopicEmailSubscription"]
+    assert subscription["Condition"] == "HasAlertEmail"
+    assert subscription["Properties"]["Endpoint"] == {"Ref": "AlertEmail"}
+    assert template["Parameters"]["AlertEmail"]["Default"] == ""
+
+
+def test_the_deployer_must_choose_the_budget_and_every_log_group_keeps_ninety_days():
+    template = check.load_template()
+    assert "Default" not in template["Parameters"]["MonthlyBudgetDollars"]
+    budget = template["Resources"]["MonthlyBudget"]["Properties"]
+    assert budget["Budget"]["CostFilters"] == {"TagKeyValue": ["user:Product$cyclotron"]}
+    condition, notifications, otherwise = budget["NotificationsWithSubscribers"]["Fn::If"]
+    assert condition == "HasAlertEmail" and otherwise == {"Ref": "AWS::NoValue"}
+    assert [entry["Notification"]["Threshold"] for entry in notifications] == [50, 80, 100]
+    retentions = [
+        r["Properties"]["RetentionInDays"] for r in template["Resources"].values() if r["Type"] == "AWS::Logs::LogGroup"
+    ]
+    assert retentions == [90, 90, 90]
 
 
 def test_the_bff_may_read_but_never_write_the_output_runtimes():
