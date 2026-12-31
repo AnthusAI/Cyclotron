@@ -165,3 +165,39 @@ and the one `HostedConfig.allow_live`; `create_app` refuses services whose
 `evaluate` needs live authority (`allow_live=True`) and the caller must send
 `confirmedRequestBound` equal to the bound the overview showed; the panel's
 button says "Evaluate (up to N model requests)".
+
+## The set a hosted retrain never learns from
+
+Standing runs retrain themselves from editors' votes, and the evaluation votes
+that judge one retrain can be learned from later. A frozen set closes that gap.
+It is separate from the engine's audit-share set above: it belongs to a run, is
+kept per output in the run's retraining state, and is made from votes.
+
+**The rule.** For each output and each label, a share (0.2 unless set) of the
+eligible votes is chosen by a hash of the run's seed, the output and the item
+id, so the same votes always give the same set. A vote is eligible when its item
+holds at least 300 characters. Votes recorded by people, agents and automatic
+processes all count unless the operator names fewer recorder kinds. The set
+keeps each item's text revision and label as they were when it was frozen.
+
+**Changing it.** A run task with `CYCLOTRON_RETRAIN_ACTION=freeze-held-out`
+makes the set and learns nothing. It refuses an output that already has one.
+`extend-held-out` adds, at the same share, from votes that arrived after the
+freeze and that no retrain has learned from or judged. Neither calls a model.
+`CYCLOTRON_RETRAIN_HELD_OUT_SHARE`, `CYCLOTRON_RETRAIN_HELD_OUT_RECORDERS`,
+`CYCLOTRON_RETRAIN_HELD_OUT_MINIMUM_TEXT_CHARACTERS` and
+`CYCLOTRON_RETRAIN_OUTPUTS` set the rule.
+
+**What a retrain does with it.** A held-out item, and any copy of its text under
+another id, is left out of the trigger, the root cause step, the optimizer, every
+fit and refit, the examples and the acceptance comparison. Each due output's
+report carries `heldOut.incoming` and `heldOut.candidate`: the count, how many
+agreed with the frozen label, the rate, a 95% Wilson interval, and the same by
+recorder kind. The rate is unweighted agreement on voted items, not the
+propensity-weighted balanced accuracy above. Today's acceptance rule does not
+look at it.
+
+The live version may have learned some of these items before they were frozen.
+`heldOut.learnedBeforeFreezing` counts the ones among its examples, and they make
+its score look better than it is. Its rubric may also have been written from
+them, which no count can show. A version learned after the freeze has seen none.
