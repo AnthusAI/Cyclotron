@@ -75,7 +75,7 @@ def paid_replay(tmp_path, model, name):
 
 
 def without_identity_and_cost(report):
-    return {key: value for key, value in report.items() if key not in ("id", "at", "candidate", "calls", "rootCauses")}
+    return {key: value for key, value in report.items() if key not in ("id", "at", "candidate", "calls", "rootCauses", "spend", "replay")}
 
 
 def test_an_export_reads_the_run_without_changing_it(identity, monkeypatch, tmp_path):

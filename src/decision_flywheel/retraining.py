@@ -51,6 +51,7 @@ from .retraining_limits import (
     together_from,
 )
 from .retraining_root_cause import root_causes_for_due_outputs
+from .retraining_spend import MeteredChatTransport, MeteredDecisionModel, SpendLedger
 from .rubric_elements import propose_rubric_elements
 from .sibling_rule import sibling_rule_from
 from .storage_errors import StorageConflict
@@ -637,6 +638,12 @@ def retrain(
         flush=True,
     )
     refuse_when_over_the_cap(cost_estimate, maximum_dollars)
+    ledger = SpendLedger(maximum_dollars)
+    model_within_the_cap = MeteredDecisionModel(model, ledger)
+    if optimizer is not None:
+        optimizer.complete = MeteredChatTransport(optimizer.complete, ledger)
+    if root_cause is not None:
+        root_cause.keep_within(ledger)
     priming, parent, live = read_live_store(runtime, target.account_id, config)
 
     async def root_causes_then_learn():
@@ -682,7 +689,7 @@ def retrain(
         )
         result = await learn_iteration(
             plan,
-            model,
+            model_within_the_cap,
             optimizer,
             directory,
             maximum_requests=maximum_requests,
@@ -691,7 +698,10 @@ def retrain(
         return plan, result, root_cause_record, rubric_record
 
     with progress_keeper or nullcontext():
-        plan, result, root_cause_record, rubric_record = asyncio.run(root_causes_then_learn())
+        try:
+            plan, result, root_cause_record, rubric_record = asyncio.run(root_causes_then_learn())
+        finally:
+            ledger.refuse_if_reached()
     summary = {
         "id": plan.identity,
         "due": list(due),
@@ -705,6 +715,7 @@ def retrain(
         "nearEmptyVotesSkipped": near_empty_votes_skipped,
         "votesReadAtNewerText": votes_with_newer_text,
         "estimate": cost_estimate,
+        "spend": ledger.record(),
     }
     print(
         json.dumps(
@@ -827,7 +838,7 @@ def run_within(seconds, work, on_failure, *, leave=os._exit):
         work()
     except BaseException as error:
         timer.cancel()
-        on_failure({"error_type": type(error).__name__})
+        on_failure({"error_type": type(error).__name__, **getattr(error, "failure_details", {})})
         raise
     timer.cancel()
 

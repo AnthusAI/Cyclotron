@@ -52,6 +52,9 @@ the same approval as any other.
 - Every vote counts as new, so an output is taught whenever its votes disagree
   with its saved live decisions. `--keep-recorded-memory` counts only the votes
   the run has not yet learned from.
+- The report's `spend` is what the retrain's cost meter counted, which includes
+  optimizer and embedding answers that came from the cache. `replay.paidCalls`
+  says what this replay actually paid for.
 - The estimated cost cap and the task's time limit are not applied. The paid
   call ceilings take their place.
 - A candidate that sends the current time to the model

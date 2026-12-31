@@ -17,7 +17,13 @@ from .candidate_fitting import fit_candidate
 from .element_selection import select_elements
 from .embedded_cyclotron import Cyclotron
 from .flywheel import FittedClassifier, _normalized_text, _restore, development_assignment
-from .iteration_acceptance import accept_iteration, agreement_by_content, majority_baseline, refuse_when_a_group_lost
+from .iteration_acceptance import (
+    accept_iteration,
+    agreement_by_content,
+    agreement_by_recorder,
+    majority_baseline,
+    refuse_when_a_group_lost,
+)
 from .iteration_transfer import iteration_record
 from .models import Item
 from .priming_context import decode_priming
@@ -206,6 +212,7 @@ async def _learn_site(
             task.name for task in incoming.config.tasks if task.name not in {t["name"] for t in proposal["tasks"]}
         ],
         "agreementByContent": agreement_by_content_groups,
+        "agreementByRecorder": agreement_by_recorder(evaluation, before, after),
         "baseline": majority_baseline(evaluation, before, after),
         "optimizerTrials": optimizer_trials,
         "rubricElements": [
@@ -343,6 +350,7 @@ async def _learn_sites_together(engine, pools, plan, learnable, incoming, starts
                 x.name for x in incoming[output].config.tasks if x.name not in {t["name"] for t in site.proposal["tasks"]}
             ],
             "agreementByContent": groups,
+            "agreementByRecorder": agreement_by_recorder(site.evaluation, site.before, after),
             "baseline": majority_baseline(site.evaluation, site.before, after),
             "optimizerTrials": False,
             "taughtTogether": sorted(taught),

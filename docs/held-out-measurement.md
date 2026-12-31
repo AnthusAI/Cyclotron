@@ -201,3 +201,9 @@ The live version may have learned some of these items before they were frozen.
 `heldOut.learnedBeforeFreezing` counts the ones among its examples, and they make
 its score look better than it is. Its rubric may also have been written from
 them, which no count can show. A version learned after the freeze has seen none.
+
+Beside the frozen set, each output's report splits the acceptance comparison by
+who recorded the vote (`agreementByRecorder`: person, agent, automatic and
+unknown), and the machine `report` operation carries it for every round, with
+`agreementWithEditors.byRecorder` for the votes against live decisions. These are
+for reading only: every vote is learned from and judged the same way.

@@ -15,10 +15,9 @@ from .classification_metrics import wilson_interval
 from .flywheel import _normalized_text
 from .iteration_acceptance import NEAR_EMPTY_TEXT_CHARACTERS
 from .models import Item
-from .vote_examples import Vote
+from .vote_examples import RECORDER_KINDS, Vote, recorder_kind
 
 HELD_OUT_SHARE = 0.2
-RECORDER_KINDS = ("person", "agent", "automatic", "unknown")
 FREEZE_ACTION = "freeze-held-out"
 EXTEND_ACTION = "extend-held-out"
 
@@ -29,10 +28,6 @@ class HeldOutSetAlreadyFrozen(RuntimeError):
 
 class NoHeldOutSet(RuntimeError):
     pass
-
-
-def recorder_kind(recorded_by):
-    return recorded_by if recorded_by in RECORDER_KINDS else "unknown"
 
 
 def held_item_ids(state, output):

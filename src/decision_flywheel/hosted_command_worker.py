@@ -14,6 +14,7 @@ import time
 from uuid import uuid4
 
 from . import decision_phases, engine_ownership
+from .canary import canary_receipt_metric, is_canary
 from .command_refusal import CommandRefused
 from .decision_kinds import is_decision
 from .journal import uuid
@@ -228,6 +229,10 @@ class HostedCommandWorker:
 
     def _ring(self, job, actor, status):
         """Doorbell after the terminal state is durable; best effort, never raises."""
+        if is_canary(actor):
+            if status == "completed":
+                print(canary_receipt_metric())
+            return
         if self.decision_events is not None:
             self.decision_events.notify(job, actor, status)
 

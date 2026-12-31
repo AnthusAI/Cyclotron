@@ -284,15 +284,14 @@ def replay(
         raise
     refuse_when_a_request_was_not_cached()
     report = exported.journal(None, None, "retraining-" + exported.target.run_id).read().value["history"][-1]
-    (output_directory / REPORT_FILE).write_text(json.dumps(report, indent=1))
-    return {
-        "report": report,
-        "paidCalls": {
-            "decision": decision_calls.made,
-            "optimizer": optimizer_calls.made,
-            "embedding": embedding_calls.made,
-        },
+    paid_calls = {
+        "decision": decision_calls.made,
+        "optimizer": optimizer_calls.made,
+        "embedding": embedding_calls.made,
     }
+    report["replay"] = {"paidCalls": paid_calls}
+    (output_directory / REPORT_FILE).write_text(json.dumps(report, indent=1))
+    return {"report": report, "paidCalls": paid_calls}
 
 
 def _root_cause_step(transport, embed):

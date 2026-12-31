@@ -9,7 +9,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from math import comb
 
-from .vote_examples import Vote
+from .vote_examples import RECORDER_KINDS, Vote, recorder_kind
 
 SIGNIFICANCE = 0.05
 STRICT_AFTER_VOTES = 200
@@ -94,6 +94,21 @@ def agreement_by_content(
             "incomingAgreed": sum(incoming[vote.item_id] == vote.label for vote in rows),
             **{key: row[key] for key in ("compared", "candidateAgreed", "candidateRight", "incomingRight", "p")},
             "significantlyWorse": row["incomingRight"] > row["candidateRight"] and row["p"] < SIGNIFICANCE,
+        }
+    return report
+
+
+def agreement_by_recorder(votes: Sequence[Vote], incoming: Mapping[str, str], candidate: Mapping[str, str]) -> dict:
+    """Both versions' agreement with the votes of each kind of recorder. Only reported: every vote counts the same."""
+    report = {}
+    for kind in RECORDER_KINDS:
+        group = [vote for vote in votes if recorder_kind(vote.recorded_by) == kind]
+        rows = [vote for vote in group if vote.item_id in incoming and vote.item_id in candidate]
+        report[kind] = {
+            "votes": len(group),
+            "compared": len(rows),
+            "incomingAgreed": sum(incoming[vote.item_id] == vote.label for vote in rows),
+            "candidateAgreed": sum(candidate[vote.item_id] == vote.label for vote in rows),
         }
     return report
 
