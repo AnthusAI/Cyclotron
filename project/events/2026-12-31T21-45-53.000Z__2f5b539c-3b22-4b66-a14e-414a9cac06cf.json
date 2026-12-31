@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "event_id": "2f5b539c-3b22-4b66-a14e-414a9cac06cf",
+  "issue_id": "decision-flywheel-1ffff149-230d-41c1-8fdf-5ceb4baa142f",
+  "event_type": "state_transition",
+  "occurred_at": "2026-12-31T21:45:53.000Z",
+  "actor_id": "Claude",
+  "payload": {
+    "from_status": "open",
+    "to_status": "closed"
+  }
+}
