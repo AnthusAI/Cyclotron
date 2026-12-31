@@ -3,7 +3,7 @@
   "title": "I5 Lab verifier role for curation auth",
   "description": "Create cyclotron-lab-verifier IAM role in infra/lab/template.yaml (trust: BFF role only; invoke only GET /v1/identities/me and POST /v1/accounts/*/authorize on central accounts API), BFF sts:AssumeRole, disabled-by-default env config, pending-change check for template vs snapshot, and route curation auth (prospectus_bearer_authority) through an AccountsClient signing with assumed verifier credentials. Contract: AnthusAI/Prospectus#72. Fails closed with 503 authority_unavailable when unset. No AWS writes.",
   "type": "task",
-  "status": "open",
+  "status": "closed",
   "priority": 1,
   "assignee": null,
   "creator": null,
@@ -17,11 +17,23 @@
       "text": "Evidence: make check PYTHON=$PWD/.venv/bin/python exit 0 (      Tests  269 passed (269)). Template == snapshot + 6 reviewed pending add-ops (check_lab_template.sh MATCH). New specs: src/decision_flywheel/lab_verifier_test.py (fake STS + fake HTTP: assumed-credential signing, human token header, 401/403/503 mapping, cache/renewal, fail-closed on unset config), hosted_curation_routes_test.py (503 when unset, end-to-end via verifier), tests/test_lab_template.py (pending-change set, role/trust/policy). No AWS writes; read-only iam get-role confirmed BFF role ARN and that cyclotron-lab-verifier does not exist yet.",
       "created_at": "2026-10-21T03:52:33.380240Z",
       "comment_type": "default"
+    },
+    {
+      "id": "09e56708-722b-4488-9f9b-f1022b720f0f",
+      "author": "unknown",
+      "text": "Closed in the 2026-12-31 tracker cleanup: merged in PR #78 (lab verifier role and verifier-backed curation auth).",
+      "created_at": "2026-12-31T21:16:56.475871Z",
+      "comment_type": "default",
+      "agent": {
+        "platform": "claude-code",
+        "model": "claude-sonnet-5-6",
+        "name": "tracker-cleanup"
+      }
     }
   ],
   "created_at": "2026-10-21T03:41:58.142840Z",
-  "updated_at": "2026-10-21T03:52:33.380259Z",
-  "closed_at": null,
+  "updated_at": "2026-12-31T21:16:56.969588Z",
+  "closed_at": "2026-12-31T21:16:56.969180Z",
   "right_now_summary": null,
   "right_now_updated_at": null,
   "custom": {

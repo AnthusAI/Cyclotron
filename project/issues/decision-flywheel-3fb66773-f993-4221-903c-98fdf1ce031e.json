@@ -3,18 +3,34 @@
   "title": "status_snapshot picks the oldest matching job instead of the newest",
   "description": "hosted_publications.status_snapshot iterates reversed(store.jobs(...)), but the S3 console store already returns jobs newest first, so within its 20-job window it selects the OLDEST matching job's result. Found during record-lake S2c (PR #105), behaviour deliberately left unchanged there. Fix: select the newest matching job explicitly (by timestamp) with a spec covering both store orderings.",
   "type": "bug",
-  "status": "open",
+  "status": "closed",
   "priority": 2,
   "assignee": null,
   "creator": null,
   "parent": "decision-flywheel-1da33407-fd35-4934-b550-b6c1b1701579",
   "labels": [],
   "dependencies": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "514247ef-9fcb-4b30-af51-627279b7fdb6",
+      "author": "unknown",
+      "text": "Closed in the 2026-12-31 tracker cleanup: fixed in PR #153 (status_snapshot reads jobs newest first and stops at the first match).",
+      "created_at": "2026-12-31T21:16:51.705245Z",
+      "comment_type": "default",
+      "agent": {
+        "platform": "claude-code",
+        "model": "claude-sonnet-5-6",
+        "name": "tracker-cleanup"
+      }
+    }
+  ],
   "created_at": "2026-10-22T04:28:42.727244Z",
-  "updated_at": "2026-10-22T04:28:42.727304Z",
-  "closed_at": null,
+  "updated_at": "2026-12-31T21:16:52.132796Z",
+  "closed_at": "2026-12-31T21:16:52.132358Z",
   "right_now_summary": null,
   "right_now_updated_at": null,
-  "custom": {}
+  "custom": {
+    "project_label": "decision-flywheel",
+    "source": "shared"
+  }
 }

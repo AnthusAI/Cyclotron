@@ -15,9 +15,22 @@
       "type": "blocked-by"
     }
   ],
-  "comments": [],
+  "comments": [
+    {
+      "id": "4667a0f8-b5e4-4b70-a2fb-c8f461491b5e",
+      "author": "unknown",
+      "text": "Proposal for Ryan, not applied. Keep these five at priority 1 and move every other open priority 1 item, and the priority 0 record-lake epic 8f1431a7, to priority 2:\n1. 085b5fe8 Turn retraining on for the shared standing run (the goal: a version taught by human votes goes live).\n2. ec648f89 Prediction and stop rule for the first real retrain (decide what counts as success before seeing the result).\n3. 68b6cf2f Frozen held-out set that no retrain learns from (without it the result cannot be trusted).\n4. 3309182a Offline replay against exported votes (try candidates without another production run).\n5. 9c2e441f Lab alarms, log retention and budget (bounds the cost and tells someone when it stops).\nAlso worth knowing: 913c83bd and 02939aeb in this description are the two ends of one issue id, not two issues, so there was nothing to merge there.",
+      "created_at": "2026-12-31T21:17:04.719125Z",
+      "comment_type": "default",
+      "agent": {
+        "platform": "claude-code",
+        "model": "claude-sonnet-5-6",
+        "name": "tracker-cleanup"
+      }
+    }
+  ],
   "created_at": "2026-12-31T21:10:24.172516Z",
-  "updated_at": "2026-12-31T21:10:56.649552Z",
+  "updated_at": "2026-12-31T21:17:04.732434Z",
   "closed_at": null,
   "right_now_summary": null,
   "right_now_updated_at": null,

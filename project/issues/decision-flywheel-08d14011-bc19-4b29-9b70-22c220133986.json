@@ -3,18 +3,34 @@
   "title": "Promote automatically; early on accept unless clearly worse",
   "description": "A revision that evaluates better on held-out recent votes is promoted automatically, logged and revertible. While samples cannot tell the versions apart, accept the new revision unless the evidence says it is clearly worse; once there is enough data, it must show improvement. Enough comes from the statistics, not a constant. staged_optimization.py already does this for the first rubric and provisional refinements; extend it to the classifier, whose min_development_per_class=20 in classifier_training.py holds promotion today, and to later rubric proposals held as 'waiting for adequate development class coverage'. Coverage is the real constraint: Anth.us has about 4 rejections in 75 votes. Keep the sibling check: a change must not quietly regress another output.",
   "type": "story",
-  "status": "open",
+  "status": "closed",
   "priority": 1,
   "assignee": null,
   "creator": null,
   "parent": "decision-flywheel-1700b73d-d0e1-4f8b-8e87-f18bcc6f47bd",
   "labels": [],
   "dependencies": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "a166da63-117b-41bf-a6c3-3c4f9bc54594",
+      "author": "unknown",
+      "text": "Closed in the 2026-12-31 tracker cleanup: automatic adoption came with PR #197 and quick revert with PR #261; iteration_acceptance.py accepts unless significantly worse and requires a significant improvement after 200 votes. One difference from the wording here: that threshold is the constant STRICT_AFTER_VOTES=200.",
+      "created_at": "2026-12-31T21:16:54.085417Z",
+      "comment_type": "default",
+      "agent": {
+        "platform": "claude-code",
+        "model": "claude-sonnet-5-6",
+        "name": "tracker-cleanup"
+      }
+    }
+  ],
   "created_at": "2026-11-03T04:06:17.971772Z",
-  "updated_at": "2026-11-03T04:06:17.971794Z",
-  "closed_at": null,
+  "updated_at": "2026-12-31T21:16:54.475299Z",
+  "closed_at": "2026-12-31T21:16:54.475023Z",
   "right_now_summary": null,
   "right_now_updated_at": null,
-  "custom": {}
+  "custom": {
+    "project_label": "decision-flywheel",
+    "source": "shared"
+  }
 }
