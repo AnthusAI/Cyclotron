@@ -9,11 +9,8 @@ import tempfile
 from dataclasses import dataclass
 
 from .iteration_learning import training_votes
+from .retraining_spend import OPENAI_CHAT, OPENAI_EMBEDDINGS, MeteredChatTransport, metered_embedding, price
 from .topic_root_cause import CallBudget, LabeledPrediction, k_means_topic_model, run_topic_analysis
-
-CHAT_INPUT_DOLLARS_PER_MILLION = 0.10
-CHAT_OUTPUT_DOLLARS_PER_MILLION = 0.50
-EMBEDDING_DOLLARS_PER_MILLION = 0.02
 
 EXPLANATION_SYSTEM = (
     "A classifier's decision about a story was compared with an editor's vote. In two sentences, say why the decision "
@@ -72,6 +69,10 @@ class OpenAIRootCause:
 
     embedding_tokens = 0
 
+    def keep_within(self, ledger):
+        self.transport = MeteredChatTransport(self.transport, ledger)
+        self._embed = metered_embedding(self._embed, ledger)
+
     async def embed(self, texts):
         self.embedding_budget.spend()
         self.embedding_tokens += sum(len(text) for text in texts) // 4
@@ -126,12 +127,8 @@ class OpenAIRootCause:
         report["embeddingCalls"] = self.embedding_budget.calls_made
         report["chatTokens"] = dict(self.chat_tokens)
         report["estimatedCostDollars"] = round(
-            (
-                self.chat_tokens["input"] * CHAT_INPUT_DOLLARS_PER_MILLION
-                + self.chat_tokens["output"] * CHAT_OUTPUT_DOLLARS_PER_MILLION
-            )
-            / 1_000_000
-            + self.embedding_tokens * EMBEDDING_DOLLARS_PER_MILLION / 1_000_000,
+            price(OPENAI_CHAT, self.chat_tokens["input"], self.chat_tokens["output"])
+            + price(OPENAI_EMBEDDINGS, self.embedding_tokens),
             4,
         )
         return report
