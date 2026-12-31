@@ -3,6 +3,7 @@
 import asyncio
 import json
 import sys
+import time
 from dataclasses import replace
 from types import SimpleNamespace
 from uuid import uuid4
@@ -514,6 +515,9 @@ def test_a_failing_root_cause_step_does_not_fail_the_retrain(identity, monkeypat
     monkeypatch.undo()
 
     class Broken:
+        def keep_within(self, ledger):
+            pass
+
         async def analyze(self, output, records, rules=""):
             raise RuntimeError("provider down")
 
@@ -1187,3 +1191,69 @@ def test_a_retrain_reads_a_voted_items_newest_text_while_the_vote_stays_on_its_r
     votes = full_votes(Store(), "list", state, newer_text_counts=counts)
     assert {vote.item_id: vote.values["text"] for vote in votes["a"]} == {"grown": "the full text", "same": "stub"}
     assert counts == {"a": 1}
+
+
+def test_a_task_started_to_freeze_sets_votes_aside_and_the_next_retrain_reports_on_them(identity, monkeypatch, tmp_path):
+    from .retraining_held_out import main_held_out
+
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 40)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+    state = RetrainingState(worker, account, target.run_id)
+    state.change(lambda value: value.update(heldOut={}))
+    environment = {
+        "CYCLOTRON_RETRAIN_ACTION": "freeze-held-out",
+        "CYCLOTRON_RETRAIN_HELD_OUT_SHARE": "0.25",
+        "CYCLOTRON_RETRAIN_HELD_OUT_MINIMUM_TEXT_CHARACTERS": "0",
+    }
+    assert main_held_out(worker, target, environment)["alpha"]["items"] == 10
+    summary = retrain(worker, target, model=SameProvider(), optimizer=OptimizerAgent(Luna()), principal=ROLE, directory=tmp_path)
+    held_report = summary["report"]["alpha"]["heldOut"]
+    assert held_report["incoming"]["n"] == held_report["candidate"]["n"] == 10
+    assert summary["report"]["alpha"]["votes"] == 30
+
+
+def test_a_retrain_records_what_each_provider_was_estimated_to_cost(identity, monkeypatch, tmp_path):
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+    summary = retrain(worker, target, model=SameProvider(), optimizer=OptimizerAgent(Luna()), principal=ROLE, directory=tmp_path)
+    providers = summary["spend"]["providers"]
+    assert providers["typesafe"]["calls"] > 0 and providers["openai-chat"]["calls"] > 0
+
+
+def test_a_retrain_that_reaches_the_cap_part_way_stops_saves_its_progress_and_spaces_the_next_one(
+    identity, monkeypatch, tmp_path
+):
+    from .retraining_progress import ProgressKeeper
+    from .retraining_progress_test import MemoryStorage
+    from .retraining_spend import OUTPUT_TOKENS_ALLOWED_FOR_A_CHAT_REPLY, SpendCapReached
+
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 24)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+    monkeypatch.setattr("decision_flywheel.retraining.refuse_when_over_the_cap", lambda *arguments: None)
+    storage = MemoryStorage()
+    less_than_one_chat_reply = OUTPUT_TOKENS_ALLOWED_FOR_A_CHAT_REPLY * 0.5 / 1e6 / 2
+
+    def stopped():
+        retrain(
+            worker,
+            target,
+            model=SameProvider(),
+            optimizer=OptimizerAgent(Luna()),
+            principal=ROLE,
+            directory=tmp_path,
+            maximum_dollars=less_than_one_chat_reply,
+            progress_keeper=ProgressKeeper(storage, tmp_path, every_seconds=3600),
+        )
+
+    with pytest.raises(SpendCapReached):
+        run_within(3600, stopped, lambda failure: record_failure(worker, target, failure))
+    assert storage.archive is not None
+    state = RetrainingState(worker, account, target.run_id).read().value
+    assert state["pending"] is None
+    assert state["history"][-1]["error"]["spend"]["estimatedDollars"] <= less_than_one_chat_reply
+    monkeypatch.setenv("CYCLOTRON_RETRAIN_MINIMUM_HOURS_BETWEEN", "24")
+    state["started"] = None
+    assert not may_start(state, time.time() + 3600)

@@ -150,6 +150,13 @@ def retraining_check():
     return {"retraining": check_all(host, ecs, settings_from_environment(os.environ))}
 
 
+def canary_decision():
+    from .canary import submit_canary_decision
+
+    job = asyncio.run(submit_canary_decision(runtime(), os.environ["CYCLOTRON_CANARY_BINDING"]))
+    return {"canary": job["id"]}
+
+
 def is_schedule(event):
     return isinstance(event, dict) and event.get("source") == "aws.events" and event.get("detail-type") == "Scheduled Event"
 
@@ -161,6 +168,8 @@ STACK_DUMP_SECONDS = 5
 def worker_handler(event, context):
     if isinstance(event, dict) and event.get("operation") == "retraining-check":
         return retraining_check()
+    if isinstance(event, dict) and event.get("operation") == "canary":
+        return canary_decision()
     remaining = getattr(context, "get_remaining_time_in_millis", None)
     seconds = (lambda: remaining() / 1000) if callable(remaining) else None
     if seconds is not None:
