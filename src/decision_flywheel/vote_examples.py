@@ -12,6 +12,11 @@ from .flywheel import development_assignment
 from .models import Item, LabeledItem
 
 EVALUATION_RATE = 0.25
+RECORDER_KINDS = ("person", "agent", "automatic", "unknown")
+
+
+def recorder_kind(recorded_by):
+    return recorded_by if recorded_by in RECORDER_KINDS else "unknown"
 
 
 @dataclass(frozen=True)

@@ -3,17 +3,30 @@
   "title": "The retrain cost cap counts every paid call, not only TypeSafe input tokens",
   "description": "CYCLOTRON_RETRAIN_MAXIMUM_DOLLARS (10 in infra/lab/template.yaml) prices TypeSafe input tokens only (verified in the 2026-12-24 review, reported unchanged 2026-12-28). Output tokens and all OpenAI calls (optimizer, root cause, embeddings) are outside it, on a small balance shared with Papyrus. Make the cap a ceiling on the estimated cost of every provider call the retrain makes, checked before each paid call, with per-provider prices in one table; the run record must show estimated spend per provider. A run that would pass the cap stops and saves its progress. Also record `at` on a refused run so the hours-between check counts it (the 12-24 review found refused runs carry no time). Done when specs cover: cap reached by OpenAI calls alone, output tokens counted, refused run spaced.\n\nSource: inversion review of 2026-12-31, https://claude.ai/artifact/XTdjFQ743BbK6tB9kRwfnL .",
   "type": "bug",
-  "status": "open",
+  "status": "closed",
   "priority": 1,
   "assignee": null,
   "creator": null,
   "parent": "decision-flywheel-4335e2a8-ae41-4829-9f7a-24ca374eca69",
   "labels": [],
   "dependencies": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "0f1cda7f-6f40-4ec5-84a6-1ead8134f4ad",
+      "author": "unknown",
+      "text": "Merged as PR 280.",
+      "created_at": "2026-12-31T21:36:04.956008Z",
+      "comment_type": "default",
+      "agent": {
+        "platform": "claude-code",
+        "model": "claude-sonnet-5-6",
+        "name": "held-out-thread"
+      }
+    }
+  ],
   "created_at": "2026-12-31T21:10:20.942892Z",
-  "updated_at": "2026-12-31T21:10:20.943249Z",
-  "closed_at": null,
+  "updated_at": "2026-12-31T21:36:05.395415Z",
+  "closed_at": "2026-12-31T21:36:05.395017Z",
   "right_now_summary": null,
   "right_now_updated_at": null,
   "custom": {},
