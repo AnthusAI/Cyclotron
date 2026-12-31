@@ -60,7 +60,7 @@ def exported_run(identity, monkeypatch, tmp_path, *, held_out=False):
     return worker, account, target, summary
 
 
-def paid_replay(tmp_path, model, name):
+def paid_replay(tmp_path, model, name, **options):
     return replay(
         tmp_path / "export",
         tmp_path / name,
@@ -71,6 +71,7 @@ def paid_replay(tmp_path, model, name):
         maximum_paid_decision_calls=10_000,
         maximum_paid_optimizer_calls=1_000,
         maximum_paid_embedding_calls=100,
+        **options,
     )
 
 
@@ -126,6 +127,38 @@ def test_the_root_cause_step_and_its_embeddings_are_replayed_from_the_cache(iden
     assert first["paidCalls"]["embedding"] > 0
     assert repeat["paidCalls"] == {"decision": 0, "optimizer": 0, "embedding": 0}
     assert repeat["report"]["rootCauses"]["alpha"]["status"] == "ran"
+
+
+def test_the_rubric_only_baseline_stands_beside_the_learned_versions_on_the_held_out_votes(identity, monkeypatch, tmp_path):
+    exported_run(identity, monkeypatch, tmp_path, held_out=True)
+    model = CountingModel()
+    first = paid_replay(tmp_path, model, "first", rubric_only_baseline=True)
+    held_report = first["report"]["report"]["alpha"]["heldOut"]
+
+    frozen = held_report["incoming"]["n"]
+    assert held_report["rubricOnly"]["n"] == held_report["majority"]["n"] == frozen > 0
+    low, high = held_report["rubricOnly"]["interval"]
+    assert low <= held_report["rubricOnly"]["rate"] <= high
+    assert model.asked == first["paidCalls"]["decision"]
+
+    repeat_model = CountingModel()
+    repeat = replay(
+        tmp_path / "export",
+        tmp_path / "repeat",
+        tmp_path / "cache",
+        model=repeat_model,
+        rubric_only_baseline=True,
+    )
+    assert repeat_model.asked == 0
+    assert repeat["report"]["report"]["alpha"]["heldOut"]["rubricOnly"] == held_report["rubricOnly"]
+
+
+def test_the_rubric_only_baseline_needs_a_frozen_held_out_set(identity, monkeypatch, tmp_path):
+    exported_run(identity, monkeypatch, tmp_path)
+    model = CountingModel()
+    with pytest.raises(ValueError, match="held-out"):
+        paid_replay(tmp_path, model, "none", rubric_only_baseline=True)
+    assert model.asked == 0
 
 
 def test_a_replay_that_may_not_pay_stops_at_the_first_uncached_request_and_writes_no_report(identity, monkeypatch, tmp_path):

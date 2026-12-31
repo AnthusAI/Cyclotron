@@ -3,7 +3,7 @@
   "title": "Baseline: the same model with a written rubric and no fitted classifier, on the same votes",
   "description": "Question to answer: does the whole machine (fitted classifier, elements, retraining) beat the simplest alternative? Add a baseline mode to the offline replay (depends on the replay issue) that decides each held-out vote with the decision model, the output's question and its primed rubric only: no examples, no elements, no fitted head. Report it beside incoming and candidate, and beside the existing majority baseline (majority_baseline in iteration_acceptance.py). Done when the replay report has a `rubricOnly` row with agreement, n and interval, covered by a spec with the scripted model. Running it on real votes needs the export from the Mac and is not part of this issue.\n\nSource: inversion review of 2026-12-31, https://claude.ai/artifact/XTdjFQ743BbK6tB9kRwfnL .",
   "type": "task",
-  "status": "open",
+  "status": "closed",
   "priority": 1,
   "assignee": null,
   "creator": null,
@@ -19,10 +19,18 @@
       "type": "blocked-by"
     }
   ],
-  "comments": [],
+  "comments": [
+    {
+      "id": "f8a4b487-3dae-466b-a2c8-56539b5b6a13",
+      "author": "unknown",
+      "text": "Built as --rubric-only-baseline on scripts/replay_retrain.py. Each output's heldOut gets rubricOnly and majority rows with n, agreement and a 95% interval, covered with the scripted model. Not run on real votes; that needs the export from the Mac and a frozen held-out set.",
+      "created_at": "2026-12-31T22:14:20.330683Z",
+      "comment_type": "default"
+    }
+  ],
   "created_at": "2026-12-31T21:10:20.521917Z",
-  "updated_at": "2026-12-31T21:10:55.393726Z",
-  "closed_at": null,
+  "updated_at": "2026-12-31T22:14:20.919919Z",
+  "closed_at": "2026-12-31T22:14:20.919438Z",
   "right_now_summary": null,
   "right_now_updated_at": null,
   "custom": {
