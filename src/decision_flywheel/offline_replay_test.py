@@ -95,16 +95,13 @@ def test_a_replay_writes_the_retrain_report_and_a_repeat_makes_no_model_call(ide
 
     assert first["report"]["adoption"] == "report-only"
     assert first["report"]["report"]["alpha"]["acceptance"]["accepted"]
-    assert first["report"]["rootCauses"]["alpha"]["status"] == "ran"
-    assert first["report"]["rootCauses"]["alpha"]["topics"]
     assert first_model.asked == first["paidCalls"]["decision"] > 0
-    assert first["paidCalls"]["optimizer"] > 0 and first["paidCalls"]["embedding"] > 0
+    assert first["paidCalls"]["optimizer"] > 0
     assert json.loads((tmp_path / "first" / REPORT_FILE).read_text()) == first["report"]
 
     repeat = replay(tmp_path / "export", tmp_path / "repeat", tmp_path / "cache", model=repeat_model)
     assert repeat_model.asked == 0
     assert repeat["paidCalls"] == {"decision": 0, "optimizer": 0, "embedding": 0}
-    assert repeat["report"]["rootCauses"]["alpha"]["status"] == "ran"
     assert without_identity_and_cost(repeat["report"]) == without_identity_and_cost(first["report"])
 
 
@@ -113,6 +110,18 @@ def test_a_replay_scores_the_runs_frozen_held_out_set(identity, monkeypatch, tmp
     frozen = json.loads((tmp_path / "export" / "state.json").read_text())["heldOut"]["alpha"]["items"]
     held_report = paid_replay(tmp_path, CountingModel(), "held")["report"]["report"]["alpha"]["heldOut"]
     assert frozen and held_report["incoming"]["n"] == held_report["candidate"]["n"] == len(frozen)
+
+
+def test_the_root_cause_step_and_its_embeddings_are_replayed_from_the_cache(identity, monkeypatch, tmp_path):
+    pytest.importorskip("numpy")
+    exported_run(identity, monkeypatch, tmp_path)
+    first = paid_replay(tmp_path, CountingModel(), "first")
+    repeat = replay(tmp_path / "export", tmp_path / "repeat", tmp_path / "cache", model=CountingModel())
+
+    assert first["report"]["rootCauses"]["alpha"]["topics"]
+    assert first["paidCalls"]["embedding"] > 0
+    assert repeat["paidCalls"] == {"decision": 0, "optimizer": 0, "embedding": 0}
+    assert repeat["report"]["rootCauses"]["alpha"]["status"] == "ran"
 
 
 def test_a_replay_that_may_not_pay_stops_at_the_first_uncached_request_and_writes_no_report(identity, monkeypatch, tmp_path):
