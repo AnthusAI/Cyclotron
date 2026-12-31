@@ -4,6 +4,7 @@ Every paid answer is kept in a local cache under its exact request, so asking ag
 of paid calls is given, a request that is not in the cache stops the replay.
 """
 
+import asyncio
 import json
 import os
 import tempfile
@@ -22,6 +23,7 @@ from .retraining import (
     OPTIMIZER_MODEL,
     STARTING_REQUIREMENT,
     Deadlined,
+    definition_of,
     due_outputs,
     empty_state,
     final_refit_from,
@@ -30,12 +32,15 @@ from .retraining import (
     minimum_text_characters_from,
     optimizer_trials_from,
     outputs_restriction_from,
+    primed_rubrics_of,
     retrain,
     sibling_rule_from,
     together_from,
     unvoted_guard_from,
 )
+from .retraining_held_out import held_out_votes
 from .retraining_progress import ProgressKeeper
+from .rubric_only_baseline import rubric_only_rows
 from .run_export import EXPORT_SCHEMA, ITEMS_FILE, LIVE_FILE, RUN_FILE, STATE_FILE, MemoryJournal
 
 REPORT_FILE = "report.json"
@@ -43,6 +48,7 @@ CANDIDATE_FILE = "candidate.json"
 DECISION_CACHE_FILE = "decisions.jsonl.gz"
 OPTIMIZER_CACHE_FILE = "optimizer.jsonl"
 EMBEDDING_CACHE_FILE = "embeddings.jsonl"
+RUBRIC_ONLY_CACHE_FILE = "rubric-only.jsonl"
 
 
 class ReplayIncomplete(RuntimeError):
@@ -221,6 +227,7 @@ def replay(
     maximum_paid_optimizer_calls=0,
     maximum_paid_embedding_calls=0,
     keep_recorded_memory=False,
+    rubric_only_baseline=False,
 ):
     """Learn and judge from an export as the hosted task would, adopt nothing, and write the report it would write.
 
@@ -235,6 +242,10 @@ def replay(
     if not any(row["due"] and (only_outputs is None or name in only_outputs) for name, row in decisions.items()):
         reasons = {name: row["reason"] for name, row in decisions.items()}
         raise ValueError(f"no output is due, so there is nothing to replay: {reasons}")
+
+    held_out = held_out_votes(exported.console(None), exported.config["item_list_id"], exported.state)
+    if rubric_only_baseline and not any(held_out.values()):
+        raise ValueError("the rubric-only baseline is scored on a frozen held-out set, and this export has none")
 
     decision_calls = PaidCalls(maximum_paid_decision_calls)
     optimizer_calls = PaidCalls(maximum_paid_optimizer_calls)
@@ -253,13 +264,14 @@ def replay(
         if any(refused.values()):
             raise ReplayIncomplete(f"requests were neither cached nor allowed to be paid for: {refused}")
 
+    decision_model = Deadlined(CountedDecisionModel(model, decision_calls), MODEL_CALL_SECONDS)
     try:
         with tempfile.TemporaryDirectory() as directory:
             keeper = ProgressKeeper(LocalArchive(cache_directory / DECISION_CACHE_FILE), directory)
             retrain(
                 exported,
                 exported.target,
-                model=Deadlined(CountedDecisionModel(model, decision_calls), MODEL_CALL_SECONDS),
+                model=decision_model,
                 optimizer=OptimizerAgent(transport, call_seconds=OPTIMIZER_DEADLINE_SECONDS),
                 transport=transport,
                 principal=None,
@@ -279,11 +291,25 @@ def replay(
                 progress_keeper=keeper,
                 read_live_store=exported.read_live_store,
             )
+        baseline_rows = {}
+        if rubric_only_baseline:
+            definition, _ = definition_of(exported.config)
+            baseline_rows = asyncio.run(
+                rubric_only_rows(
+                    decision_model,
+                    AnswerFile(cache_directory / RUBRIC_ONLY_CACHE_FILE),
+                    definition,
+                    primed_rubrics_of(exported.config),
+                    held_out,
+                )
+            )
     except Exception:
         refuse_when_a_request_was_not_cached()
         raise
     refuse_when_a_request_was_not_cached()
     report = exported.journal(None, None, "retraining-" + exported.target.run_id).read().value["history"][-1]
+    for output, rows in baseline_rows.items():
+        report["report"].setdefault(output, {}).setdefault("heldOut", {}).update(rows)
     paid_calls = {
         "decision": decision_calls.made,
         "optimizer": optimizer_calls.made,

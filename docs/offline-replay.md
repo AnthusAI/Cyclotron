@@ -38,6 +38,16 @@ Without the `--setting` options the replay uses the code's defaults, which are
 not necessarily what the deployed task uses. Copy the task definition's settings
 to reproduce it.
 
+## Is the machine better than a rubric alone?
+
+Add `--rubric-only-baseline` to also decide each frozen held-out vote with the
+decision model, the output's question and its written rubric only: no examples,
+no decision elements and no fitted classifier. Each output's `heldOut` in the
+report then has a `rubricOnly` row and a `majority` row (always answering the
+most common label) beside `incoming` and `candidate`, each with a count, the
+agreement and a 95% interval. The run needs a frozen held-out set before it is
+exported. The baseline adds one decision call per held-out vote.
+
 ## What it costs
 
 Every paid answer is kept in the cache directory under its exact request.

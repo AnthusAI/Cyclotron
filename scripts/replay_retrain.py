@@ -2,7 +2,8 @@
 
     python scripts/replay_retrain.py --export <export directory> --output <report directory> --cache <cache directory> \
         [--setting CYCLOTRON_RETRAIN_TOGETHER=1 ...] \
-        [--maximum-paid-decision-calls N] [--maximum-paid-optimizer-calls N] [--maximum-paid-embedding-calls N]
+        [--maximum-paid-decision-calls N] [--maximum-paid-optimizer-calls N] [--maximum-paid-embedding-calls N] \\
+        [--rubric-only-baseline]
 
 With no ceiling of paid calls, only cached answers are used and no credential is needed. Paid calls need
 TYPESAFE_API_KEY for decisions and OPENAI_API_KEY for the optimizer and embeddings, from the environment or `.env`.
@@ -41,6 +42,11 @@ def main(argv=None):
         action="store_true",
         help="count only votes the run has not yet learned from, instead of treating every vote as new",
     )
+    parser.add_argument(
+        "--rubric-only-baseline",
+        action="store_true",
+        help="also score the decision model with only each output's question and rubric on the frozen held-out votes",
+    )
     args = parser.parse_args(argv)
     os.environ.update(dict(args.setting))
 
@@ -68,6 +74,7 @@ def main(argv=None):
         maximum_paid_optimizer_calls=args.maximum_paid_optimizer_calls,
         maximum_paid_embedding_calls=args.maximum_paid_embedding_calls,
         keep_recorded_memory=args.keep_recorded_memory,
+        rubric_only_baseline=args.rubric_only_baseline,
     )
     print(json.dumps({"paidCalls": result["paidCalls"], "report": str(args.output / "report.json")}, indent=1))
 
