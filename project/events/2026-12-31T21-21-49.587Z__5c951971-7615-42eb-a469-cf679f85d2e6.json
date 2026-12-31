@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "event_id": "5c951971-7615-42eb-a469-cf679f85d2e6",
+  "issue_id": "decision-flywheel-ec648f89-2a98-4e5e-b2c9-4bf3dfb36c30",
+  "event_type": "comment_added",
+  "occurred_at": "2026-12-31T21:21:49.587Z",
+  "actor_id": "unknown",
+  "payload": {
+    "comment_id": "99d41dbf-8693-4fe0-80bd-3dbf40b1aa49",
+    "comment_author": "unknown",
+    "agent": {
+      "platform": "claude_code",
+      "model": "claude-sonnet-5-6",
+      "name": "retrain-stop-rules"
+    }
+  }
+}
