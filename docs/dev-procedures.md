@@ -17,13 +17,17 @@ module-level `pytestmark`). `make test-all` runs the whole suite. Mark a new
 test slow when it takes more than a few seconds; `pytest --durations=30` shows
 which.
 
-`make check` is the gate, because CI for this private repository runs locally
-and `.github/workflows/release.yml` is kept only for the semantic-release job.
-It runs, in order: `make test-all` (the slow tests included); `npm ci`, `npm test` and
-`npm run build` in `trace-ui`; then `git diff --exit-code` on
-`src/decision_flywheel/vendor/trace-ui`, which fails when the committed bundle
-differs from a fresh build. If it fails on the bundle, commit the rebuilt files.
-Ruff joins the front of the sequence once the lint setup lands.
+`make check` is the gate. It runs, in order: `make lint` (ruff check and format
+check); `make test-all` (the slow tests included); and `make check-trace-ui`,
+which runs `npm ci`, `npm test` and `npm run build` in `trace-ui`, then
+`git diff --exit-code` on `src/decision_flywheel/vendor/trace-ui`, which fails
+when the committed bundle differs from a fresh build. If it fails on the bundle,
+commit the rebuilt files.
+
+`.github/workflows/release.yml` runs the same gate on every pull request and on
+pushes to `main`, split into parallel jobs (`lint`, `test` and `test-slow`,
+`trace-ui`), plus `make check-diagrams`. The job named `check` passes only when
+all of them pass. This repository is public, so Actions minutes cost nothing.
 
 ## 2. Temporary worktrees
 
