@@ -27,10 +27,22 @@
         "model": "claude-sonnet-5-6",
         "name": "tracker-cleanup"
       }
+    },
+    {
+      "id": "f5df678a-f6eb-4602-acdf-559f97dfbeed",
+      "author": "unknown",
+      "text": "Updated proposal, still not applied. 68b6cf2f (PR #275) and 9c2e441f (PR #278) from the earlier list are now closed, so the five would be: 085b5fe8 turn retraining on; ec648f89 prediction and stop rule; 3309182a offline replay; 86b0e6f4 fault-injection specs for the queue; f7271093 plain-rubric baseline on the same votes. Every other open priority 1 item, and priority 0 8f1431a7, would move to priority 2.",
+      "created_at": "2026-12-31T22:00:51.887023Z",
+      "comment_type": "default",
+      "agent": {
+        "platform": "claude-code",
+        "model": "claude-sonnet-5-6",
+        "name": "tracker-cleanup"
+      }
     }
   ],
   "created_at": "2026-12-31T21:10:24.172516Z",
-  "updated_at": "2026-12-31T21:17:04.732434Z",
+  "updated_at": "2026-12-31T22:00:51.899473Z",
   "closed_at": null,
   "right_now_summary": null,
   "right_now_updated_at": null,
