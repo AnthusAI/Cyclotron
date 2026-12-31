@@ -3,18 +3,34 @@
   "title": "Trigger retraining on evidence of mistakes, per output",
   "description": "Score each new human vote against the live prediction, per output. Retrain when accuracy on new votes is confidently below what the revision claimed (Wilson bound), or enough disagreements have built up since the last retrain; confident mistakes and votes with explanations count most. A vote agreeing with a confident prediction teaches little and must not trigger anything. The requirement adapts: a retrain that gained little raises it, one that gained a lot lowers it. No vote count, schedule, or fixed cap. A changed vote replaces the earlier label. Consider LabelTransitionTrigger in feedback_trigger.py as a starting point. Rubric optimization (LLM cost) and classifier refit (cheap) may trigger separately. Spend is reported per retrain.",
   "type": "story",
-  "status": "open",
+  "status": "closed",
   "priority": 1,
   "assignee": null,
   "creator": null,
   "parent": "decision-flywheel-1700b73d-d0e1-4f8b-8e87-f18bcc6f47bd",
   "labels": [],
   "dependencies": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "c1536774-ac74-4503-a208-e338f6d6dbcc",
+      "author": "unknown",
+      "text": "Closed in the 2026-12-31 tracker cleanup: built in PR #197 (retrain_trigger.py weighs mistakes, confidence and explanations, and adapts the requirement). The 15-minute check rule is still DISABLED; turning it on is tracked in 085b5fe8.",
+      "created_at": "2026-12-31T21:16:53.300677Z",
+      "comment_type": "default",
+      "agent": {
+        "platform": "claude-code",
+        "model": "claude-sonnet-5-6",
+        "name": "tracker-cleanup"
+      }
+    }
+  ],
   "created_at": "2026-11-03T04:06:17.946607Z",
-  "updated_at": "2026-11-03T04:06:17.946637Z",
-  "closed_at": null,
+  "updated_at": "2026-12-31T21:16:53.703770Z",
+  "closed_at": "2026-12-31T21:16:53.703507Z",
   "right_now_summary": null,
   "right_now_updated_at": null,
-  "custom": {}
+  "custom": {
+    "project_label": "decision-flywheel",
+    "source": "shared"
+  }
 }

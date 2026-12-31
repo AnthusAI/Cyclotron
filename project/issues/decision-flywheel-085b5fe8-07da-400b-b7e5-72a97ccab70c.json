@@ -10,11 +10,27 @@
   "parent": "decision-flywheel-1700b73d-d0e1-4f8b-8e87-f18bcc6f47bd",
   "labels": [],
   "dependencies": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "beed0acc-8992-4dac-8083-192b861af5a7",
+      "author": "unknown",
+      "text": "2026-12-31 tracker cleanup: kept open. The trigger, the retraining task and adoption are merged (PRs #197 to #271), but the retraining check rule is still DISABLED and no version taught by human votes is live.",
+      "created_at": "2026-12-31T21:17:04.307004Z",
+      "comment_type": "default",
+      "agent": {
+        "platform": "claude-code",
+        "model": "claude-sonnet-5-6",
+        "name": "tracker-cleanup"
+      }
+    }
+  ],
   "created_at": "2026-11-03T04:06:17.996200Z",
-  "updated_at": "2026-11-03T04:06:17.996217Z",
+  "updated_at": "2026-12-31T21:17:04.319629Z",
   "closed_at": null,
   "right_now_summary": null,
   "right_now_updated_at": null,
-  "custom": {}
+  "custom": {
+    "project_label": "decision-flywheel",
+    "source": "shared"
+  }
 }

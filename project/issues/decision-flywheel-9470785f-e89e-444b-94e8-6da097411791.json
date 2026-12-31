@@ -3,18 +3,34 @@
   "title": "Make GitHub Actions run the full merge gate",
   "description": "release.yml runs make test and make check-diagrams, which skips slow specs and the trace-ui tests, build and bundle drift that make check covers, so CI can pass what the local gate fails. Run the full gate on pull requests and main without spending more than needed, and add branch protection on main requiring it (none exists today). Keep board-only changes from running the whole suite; Papyrus uses paths-ignore on project/**.",
   "type": "story",
-  "status": "open",
+  "status": "closed",
   "priority": 1,
   "assignee": null,
   "creator": null,
   "parent": "decision-flywheel-e2c4f22f-75b4-43f4-907d-e77185a1271d",
   "labels": [],
   "dependencies": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "75538eaf-8b5f-4f33-8683-06d18c0a5a1d",
+      "author": "unknown",
+      "text": "Closed in the 2026-12-31 tracker cleanup as a duplicate of 1ffff149. Also wanted here and worth carrying into that work: run the full gate on main too, require it with branch protection on main, and keep board-only changes from running the whole suite.",
+      "created_at": "2026-12-31T21:16:58.934939Z",
+      "comment_type": "default",
+      "agent": {
+        "platform": "claude-code",
+        "model": "claude-sonnet-5-6",
+        "name": "tracker-cleanup"
+      }
+    }
+  ],
   "created_at": "2026-11-03T04:45:16.622376Z",
-  "updated_at": "2026-11-03T04:45:16.622396Z",
-  "closed_at": null,
+  "updated_at": "2026-12-31T21:16:59.316672Z",
+  "closed_at": "2026-12-31T21:16:59.316414Z",
   "right_now_summary": null,
   "right_now_updated_at": null,
-  "custom": {}
+  "custom": {
+    "project_label": "decision-flywheel",
+    "source": "shared"
+  }
 }

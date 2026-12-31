@@ -3,20 +3,36 @@
   "title": "Bump the Kanbus pin so a fresh checkout can read the board",
   "description": "pyproject.toml pins kanbus==0.33.0, which fails on the current .kanbus.yml with 'unknown configuration fields'. 0.41.0 reads and writes the board (used to file this issue). Bump the pin, install the hook dependency that 0.41.0 warns about (`No module named 'gherkin'` from the policy-guidance hook) or fix the hook, and confirm `kanbus list` and `kanbus create` work from a clean virtual environment made with the repo's documented install command.\n\nSource: inversion review of 2026-12-31, https://claude.ai/artifact/XTdjFQ743BbK6tB9kRwfnL .",
   "type": "task",
-  "status": "open",
+  "status": "closed",
   "priority": 1,
   "assignee": null,
   "creator": null,
   "parent": "decision-flywheel-4335e2a8-ae41-4829-9f7a-24ca374eca69",
   "labels": [],
   "dependencies": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "90da530a-9362-4868-a5aa-fcfd82753ea5",
+      "author": "unknown",
+      "text": "Done: pyproject pins kanbus==0.41.0 and gherkin-official>=29,<30 (the policy-guidance hook imports gherkin; 29 is what pytest-bdd allows). ensure_kanbus.sh installs both. kbs list and kbs create worked from a clean virtual environment made with pip install -e '.[tools,dev]'.",
+      "created_at": "2026-12-31T21:17:01.222557Z",
+      "comment_type": "default",
+      "agent": {
+        "platform": "claude-code",
+        "model": "claude-sonnet-5-6",
+        "name": "tracker-cleanup"
+      }
+    }
+  ],
   "created_at": "2026-12-31T21:10:23.322764Z",
-  "updated_at": "2026-12-31T21:10:23.323124Z",
-  "closed_at": null,
+  "updated_at": "2026-12-31T21:17:01.607946Z",
+  "closed_at": "2026-12-31T21:17:01.607664Z",
   "right_now_summary": null,
   "right_now_updated_at": null,
-  "custom": {},
+  "custom": {
+    "project_label": "decision-flywheel",
+    "source": "shared"
+  },
   "agent": {
     "platform": "claude-code",
     "model": "claude-fable-5-2",

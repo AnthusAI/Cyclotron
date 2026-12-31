@@ -3,7 +3,7 @@
   "title": "Catalog read robustness and write amplification (lab single-classifier C4)",
   "description": "Typed cause for PayloadUnavailable/JournalUnavailable plus one transient S3 GET retry; find and stop the whole-snapshot rewrite storm (8,550 blobs / 11.19 GB since 2026-10-21T01Z, 1,000-2,172 commits/hour). Acceptance: transient-error retry spec; typed cause for permanent failure; measured commit-rate baseline before/after. Never retry writes or conditional puts.",
   "type": "task",
-  "status": "open",
+  "status": "closed",
   "priority": 1,
   "assignee": null,
   "creator": null,
@@ -31,12 +31,27 @@
       "text": "PR https://github.com/AnthusAI/Cyclotron/pull/97 opened to develop; make check exits 0. Not merged or deployed. Follow-ups: lease cycle per job, 4 MiB journal budget (runtimes at 3.2 MB), tag-based S3 lifecycle.",
       "created_at": "2026-10-22T02:21:54.604320Z",
       "comment_type": "default"
+    },
+    {
+      "id": "e48bb0cc-7ad9-4834-aba3-e100dcfe8135",
+      "author": "unknown",
+      "text": "Closed in the 2026-12-31 tracker cleanup: merged in PR #97 (typed S3 read failures, one GET retry, fewer snapshot rewrites). Its follow-ups named in the comment above are not separately tracked.",
+      "created_at": "2026-12-31T21:16:57.360147Z",
+      "comment_type": "default",
+      "agent": {
+        "platform": "claude-code",
+        "model": "claude-sonnet-5-6",
+        "name": "tracker-cleanup"
+      }
     }
   ],
   "created_at": "2026-10-22T02:01:58.963845Z",
-  "updated_at": "2026-10-22T02:21:54.604347Z",
-  "closed_at": null,
+  "updated_at": "2026-12-31T21:16:57.784213Z",
+  "closed_at": "2026-12-31T21:16:57.783920Z",
   "right_now_summary": null,
   "right_now_updated_at": null,
-  "custom": {}
+  "custom": {
+    "project_label": "decision-flywheel",
+    "source": "shared"
+  }
 }

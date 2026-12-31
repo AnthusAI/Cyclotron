@@ -3,7 +3,7 @@
   "title": "I1 Commit the deployed lab stack template as source",
   "description": "The cyclotron-console stack (SAM) has no template in any repo. Reconstruct it from the deployed template (read-only get-template) into infra/ with a deploy runbook; no AWS writes; must match the deployed template.",
   "type": "task",
-  "status": "open",
+  "status": "closed",
   "priority": 1,
   "assignee": null,
   "creator": null,
@@ -17,12 +17,27 @@
       "text": "Evidence: infra/lab/template.yaml reconstructed from get-template (Original). Original and Processed deployed templates are identical and have no Transform (already SAM-expanded plain CloudFormation), so template.yaml is that document in YAML. scripts/dev/check_lab_template.sh --live: 'template.yaml vs snapshot: MATCH; template.yaml vs deployed cyclotron-console (Original): MATCH; 21 resources, 10 parameters'. tests/test_lab_template.py runs offline in make test. make check exit 0 (2291 passed, 1 skipped; trace-ui 269 passed). Package build recipe is not recorded in the repo; README documents the unverified inference. AWS access was read-only. Branch infra/lab-stack-source.",
       "created_at": "2026-10-21T03:17:23.886670Z",
       "comment_type": "default"
+    },
+    {
+      "id": "6ef86307-471d-4e5d-821c-c8f25905ed72",
+      "author": "unknown",
+      "text": "Closed in the 2026-12-31 tracker cleanup: merged in PR #75 (infra/lab/template.yaml).",
+      "created_at": "2026-12-31T21:16:54.853014Z",
+      "comment_type": "default",
+      "agent": {
+        "platform": "claude-code",
+        "model": "claude-sonnet-5-6",
+        "name": "tracker-cleanup"
+      }
     }
   ],
   "created_at": "2026-10-21T03:08:24.228355Z",
-  "updated_at": "2026-10-21T03:17:23.886706Z",
-  "closed_at": null,
+  "updated_at": "2026-12-31T21:16:55.267035Z",
+  "closed_at": "2026-12-31T21:16:55.266756Z",
   "right_now_summary": null,
   "right_now_updated_at": null,
-  "custom": {}
+  "custom": {
+    "project_label": "decision-flywheel",
+    "source": "shared"
+  }
 }
