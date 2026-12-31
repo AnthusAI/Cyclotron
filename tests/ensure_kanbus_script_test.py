@@ -58,7 +58,10 @@ def test_a_missing_kbs_is_installed_into_a_venv_and_symlinked_onto_the_path(tmp_
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == f"Kanbus {PIN}"
     venv = home / ".cache" / "cyclotron" / "kanbus-venv"
-    assert f"-m pip install --quiet --disable-pip-version-check kanbus=={PIN} {POLICY_HOOK_REQUIREMENT}" in (venv / "bin" / "pip.log").read_text()
+    assert (
+        f"-m pip install --quiet --disable-pip-version-check kanbus=={PIN} {POLICY_HOOK_REQUIREMENT}"
+        in (venv / "bin" / "pip.log").read_text()
+    )
     link = home / ".local" / "bin" / "kbs"
     assert link.is_symlink() and link.resolve() == (venv / "bin" / "kanbus").resolve()
     assert result.stderr == ""
