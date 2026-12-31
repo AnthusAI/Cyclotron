@@ -13,6 +13,7 @@ REQUESTS_PER_VOTE_FOR_OPTIMIZER_TRIALS = 2.5
 REQUESTS_PER_VOTE_FOR_RECHECKING_ONE_OUTPUT_AGAINST_THE_NEXT = 2.0
 REQUESTS_PER_VOTE_FOR_A_SIBLING = 2
 REQUESTS_PER_UNVOTED_ITEM = 2
+REQUESTS_PER_HELD_OUT_ITEM = 2
 
 
 class EstimatedCostOverTheCap(RuntimeError):
@@ -27,6 +28,7 @@ def estimate_decision_cost(
     optimizer_trials=True,
     together=False,
     final_refit=True,
+    held_out_items=None,
 ):
     """The most the decision requests of one retrain can cost, from vote counts and the largest request size.
 
@@ -34,6 +36,7 @@ def estimate_decision_cost(
     are answered 1.25 times over (scoring the live version, choosing elements, scoring the candidate), one more time
     for the final refit, and 2.5 more when the optimizer scores trials. Taught in turn, every due output but one is
     answered 2 more times when it is checked again beside the later versions. A sibling's votes are answered twice.
+    A frozen held-out item is decided twice, by the live version and by the candidate.
     An unvoted item is decided twice, the live version and the new one, in one request for every output.
     Every request is taken at its largest, so this is a ceiling."""
     due_requests_per_vote = REQUESTS_PER_VOTE_FOR_A_DUE_OUTPUT_AT_LEAST
@@ -52,6 +55,7 @@ def estimate_decision_cost(
         rechecked = sum(used_by_due_output.values()) - min(used_by_due_output.values())
         requests += rechecked * REQUESTS_PER_VOTE_FOR_RECHECKING_ONE_OUTPUT_AGAINST_THE_NEXT
     requests += unvoted_items * REQUESTS_PER_UNVOTED_ITEM
+    requests += sum((held_out_items or {}).values()) * REQUESTS_PER_HELD_OUT_ITEM
     requests = ceil(requests)
     tokens_per_request = DECISION_REQUEST_BYTES // BYTES_PER_TOKEN
     return {

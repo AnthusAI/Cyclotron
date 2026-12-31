@@ -1187,3 +1187,23 @@ def test_a_retrain_reads_a_voted_items_newest_text_while_the_vote_stays_on_its_r
     votes = full_votes(Store(), "list", state, newer_text_counts=counts)
     assert {vote.item_id: vote.values["text"] for vote in votes["a"]} == {"grown": "the full text", "same": "stub"}
     assert counts == {"a": 1}
+
+
+def test_a_task_started_to_freeze_sets_votes_aside_and_the_next_retrain_reports_on_them(identity, monkeypatch, tmp_path):
+    from .retraining_held_out import main_held_out
+
+    worker, store, config, account, sent, target, wrapped, model = prepared(identity, monkeypatch, 40)
+    check_run(worker, target, Ecs(), SETTINGS)
+    monkeypatch.undo()
+    state = RetrainingState(worker, account, target.run_id)
+    state.change(lambda value: value.update(heldOut={}))
+    environment = {
+        "CYCLOTRON_RETRAIN_ACTION": "freeze-held-out",
+        "CYCLOTRON_RETRAIN_HELD_OUT_SHARE": "0.25",
+        "CYCLOTRON_RETRAIN_HELD_OUT_MINIMUM_TEXT_CHARACTERS": "0",
+    }
+    assert main_held_out(worker, target, environment)["alpha"]["items"] == 10
+    summary = retrain(worker, target, model=SameProvider(), optimizer=OptimizerAgent(Luna()), principal=ROLE, directory=tmp_path)
+    held_report = summary["report"]["alpha"]["heldOut"]
+    assert held_report["incoming"]["n"] == held_report["candidate"]["n"] == 10
+    assert summary["report"]["alpha"]["votes"] == 30
