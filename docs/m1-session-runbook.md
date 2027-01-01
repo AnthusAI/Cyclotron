@@ -141,7 +141,7 @@ aws ecs run-task --cluster cyclotron-retraining --task-definition cyclotron-retr
 Before running, confirm the run's task is the new revision and no retraining task is running. It calls no model; the
 cost is a short Fargate task.
 
-Check: exit code 0 and a `retraining_held_out` line in `/ecs/cyclotron-retraining` listing all three outputs, with item,
+Check: exit code 0 and a `retraining_held_out` line in `/ecs/cyclotron-retraining` listing every output with votes, with item,
 label and recorder counts. Report any label with fewer than 10 items. Items under 300 characters are not in the set
 (about half of the Machines on Machines votes on 2026-12-24), so its score speaks for longer items only.
 
