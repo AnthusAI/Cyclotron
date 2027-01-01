@@ -17,6 +17,7 @@ if [ -z "${pinned_requirement}" ]; then
   exit 1
 fi
 pinned_version="${pinned_requirement#kanbus==}"
+policy_hook_requirement="$(sed -n 's/.*"\(gherkin-official[^"]*\)".*/\1/p' "${project_root}/pyproject.toml" | head -n 1)"
 
 venv_dir="${KANBUS_VENV:-${HOME}/.cache/cyclotron/kanbus-venv}"
 bin_dir="${KANBUS_BIN_DIR:-${HOME}/.local/bin}"
@@ -35,7 +36,7 @@ if [ ! -x "${venv_dir}/bin/python" ]; then
   mkdir -p "$(dirname "${venv_dir}")"
   python3 -m venv "${venv_dir}"
 fi
-"${venv_dir}/bin/python" -m pip install --quiet --disable-pip-version-check "${pinned_requirement}"
+"${venv_dir}/bin/python" -m pip install --quiet --disable-pip-version-check "${pinned_requirement}" ${policy_hook_requirement:+"${policy_hook_requirement}"}
 
 kanbus_executable=""
 for candidate in kbs kanbus; do

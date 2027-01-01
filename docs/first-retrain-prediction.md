@@ -1,14 +1,17 @@
 # The first retrain: what we predict and when we stop
 
-**DRAFT. Every number marked "proposed" is the owner's to choose, and none of this counts until it is chosen.**
-It has to be settled before the first run that is scored by it.
+**Proposed. It takes effect when the owner accepts it, and must be accepted before the first run it scores.**
+
+## Order of work
+
+The approved joint retrain is held (decided) until the held-out set is frozen on the live service. A run made
+before that freeze does not count.
 
 ## What is measured
 
-Agreement between a version's decision and the recorded vote, on the frozen held-out set (a 0.2 share of each
-label, items with 300 characters of text or more), with a 95% interval, for each output in the joint run: Machines on Machines, Shipped
-and Threat Intelligence. Votes recorded by people and by agents both count, and each kind is also reported apart
-(proposed).
+Agreement between a version's decision and the recorded vote on the frozen held-out set: a 0.2 share of each label,
+from items with 300 characters of text or more, for Machines on Machines, Shipped and Threat Intelligence. Votes
+recorded by people and by agents both count, and each kind is also reported apart.
 
 Each version is compared on the same votes with the decision model given only the question and the written rubric,
 and with always answering the most common label. Beating today's live version is not enough, because it has learned
@@ -16,26 +19,33 @@ nothing yet.
 
 ## The result, read once, after three real runs
 
-A real run finishes and is scored on a set that was frozen before it. A failed run does not count. Runs one and two
-are reported and decide nothing. An output can be judged only with at least 100 held-out votes of the kind above
-(proposed). Threat Intelligence had about 50 votes in total in December 2026, so it is unlikely to qualify.
+A real run finishes and is scored on the frozen set. A failed run does not count. Runs one and two are reported and
+decide nothing. An output is judged only with at least 100 held-out votes. If no output has that many, there is no
+verdict yet.
 
 | Result for the version live after run three | Meaning |
 | --- | --- |
-| At least one output is 5 points or more above the rubric alone (paired sign test, p < 0.05) and above the most common label, and none is significantly below the rubric alone (proposed) | **The loop works.** |
+| At least one judged output is 5 points or more above the rubric alone (paired sign test, p < 0.05) and above the most common label, and no judged output is significantly below the rubric alone | **The loop works.** |
 | Anything else that is not significantly worse | **No clear change.** Do not say it learned. |
-| Significantly below the rubric alone or the most common label | **Worse.** Revert. |
+| Significantly below the rubric alone or the most common label | **Worse.** Revert that version. |
 
 Machines on Machines would have about 125 held-out votes (estimated from its December 2026 vote counts). At that
 size only a difference of roughly 10 to 14 points is likely to be detected, so a real gain of 5 points will
-usually read as no clear change.
+usually read as no clear change. Threat Intelligence had about 50 votes in total, so it will not be judged.
 
 ## If no output works after three runs
 
 The public claim changes from "learns from your team's corrections" to "calibrates a decision model and routes the
-unsure cases to people" (proposed). That claim has its own bar on the same held-out set: calibration error of 0.10
-or less and lower than the raw model's, and the least confident 30% of decisions holding at least half of the
-mistakes (both proposed).
+unsure cases to people". That claim has its own bar on the same held-out set: calibration error of 0.10 or less and
+lower than the raw model's, and the least confident 30% of decisions holding at least half of the mistakes. If it
+misses that bar too, claim neither.
+
+## What the tooling does not do yet
+
+The offline replay (`docs/offline-replay.md`) scores the frozen set for the live version, the candidate, the rubric
+alone and the most common label, each with a 95% interval. It does not yet report the paired counts the sign test
+needs, or calibration error and least-confident mistakes on the held-out set. Both have to be added before the
+result is read.
 
 ## What we know now
 

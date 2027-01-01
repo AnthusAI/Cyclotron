@@ -3,22 +3,38 @@
   "title": "semantic-release did not tag main after #204",
   "description": "After PR #204 merged develop into main (0e778c9, release commit 0.36.1 at 0a11074), no tag was pushed for the release. Check the release.yml semantic-release step (permissions: contents read, tag push, configuration in pyproject) and why the tag is missing; fix so every release on main is tagged.",
   "type": "bug",
-  "status": "open",
+  "status": "closed",
   "priority": 2,
   "assignee": null,
   "creator": null,
   "parent": null,
   "labels": [],
   "dependencies": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "1a944fda-ea6d-4160-a018-82e07b511386",
+      "author": "unknown",
+      "text": "Closed in the 2026-12-31 tracker cleanup: tag v0.36.1 now exists at release commit 0a11074, and later releases through v0.40.0 are tagged. The reason the tag was missing at first was not investigated.",
+      "created_at": "2026-12-31T21:16:50.908608Z",
+      "comment_type": "default",
+      "agent": {
+        "platform": "claude-code",
+        "model": "claude-sonnet-5-6",
+        "name": "tracker-cleanup"
+      }
+    }
+  ],
   "created_at": "2026-12-05T14:13:59.725418Z",
-  "updated_at": "2026-12-05T14:13:59.725452Z",
-  "closed_at": null,
+  "updated_at": "2026-12-31T21:16:51.307053Z",
+  "closed_at": "2026-12-31T21:16:51.306775Z",
+  "right_now_summary": null,
+  "right_now_updated_at": null,
+  "custom": {
+    "project_label": "decision-flywheel",
+    "source": "shared"
+  },
   "agent": {
     "platform": "claude_code",
     "model": "claude-opus-5-5"
-  },
-  "right_now_summary": null,
-  "right_now_updated_at": null,
-  "custom": {}
+  }
 }

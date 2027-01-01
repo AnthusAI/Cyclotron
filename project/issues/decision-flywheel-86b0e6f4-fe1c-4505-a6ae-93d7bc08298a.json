@@ -3,17 +3,30 @@
   "title": "Fault-injection specs: a failure at any step between claim and receipt never stops the queue",
   "description": "Every hosted incident from 10-28 to 12-14 was one more way a claimed job could fail without writing a receipt, each found in production (see infra/lab/pending-changes.md and PRs 203, 207, 209, 227, 229). Write one spec suite that, for each decision_phase step between claim and receipt (the step names are the decision_phase log lines), injects (a) an exception, (b) a transient S3 error, (c) a hang past the worker deadline, and asserts two things every time: a receipt exists for the job (failed is fine), and the next queued job starts. File a bug for each case that fails instead of fixing in the same PR, unless the fix is under about 20 lines. Done when the suite runs in `make test-all` and its matrix (step x fault) is printed in the spec names.\n\nSource: inversion review of 2026-12-31, https://claude.ai/artifact/XTdjFQ743BbK6tB9kRwfnL .",
   "type": "story",
-  "status": "open",
+  "status": "closed",
   "priority": 1,
   "assignee": null,
   "creator": null,
   "parent": "decision-flywheel-4335e2a8-ae41-4829-9f7a-24ca374eca69",
   "labels": [],
   "dependencies": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "718d866e-aa22-40aa-bb5b-ff90d8ad89d2",
+      "author": "unknown",
+      "text": "Delivered in src/decision_flywheel/queue_fault_injection_test.py: 22 steps x 3 faults, all passing, so no bugs filed. Removing the catch-all failed receipt and the sweep's orphan ending makes 22 cases fail. An S3 outage lasting to the end of the invocation also passed (tried by hand, not part of the suite). One case is only rescued by the sweep: a hang inside the receipt write holds the job's receipt lock, so the watchdog cannot write and the run waits until the claim is older than the worker timeout plus margin (about 16 minutes).\n",
+      "created_at": "2026-12-31T21:30:39.741551Z",
+      "comment_type": "default",
+      "agent": {
+        "platform": "claude-code",
+        "model": "claude-sonnet-5-6",
+        "name": "queue-fault-thread"
+      }
+    }
+  ],
   "created_at": "2026-12-31T21:10:22.476529Z",
-  "updated_at": "2026-12-31T21:10:22.476875Z",
-  "closed_at": null,
+  "updated_at": "2026-12-31T21:30:41.833148Z",
+  "closed_at": "2026-12-31T21:30:41.832855Z",
   "right_now_summary": null,
   "right_now_updated_at": null,
   "custom": {},

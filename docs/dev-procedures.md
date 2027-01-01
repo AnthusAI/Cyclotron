@@ -17,14 +17,17 @@ module-level `pytestmark`). `make test-all` runs the whole suite. Mark a new
 test slow when it takes more than a few seconds; `pytest --durations=30` shows
 which.
 
-`make check` is the gate, run locally before merging. This repository is public.
-`.github/workflows/release.yml` runs `make test` and `make check-diagrams` on
-pull requests, and releases from `main`; it does not run the whole gate.
-`make check` runs, in order: `make test-all` (the slow tests included); `npm ci`, `npm test` and
-`npm run build` in `trace-ui`; then `git diff --exit-code` on
-`src/decision_flywheel/vendor/trace-ui`, which fails when the committed bundle
-differs from a fresh build. If it fails on the bundle, commit the rebuilt files.
-Ruff joins the front of the sequence once the lint setup lands.
+`make check` is the gate. It runs, in order: `make lint` (ruff check and format
+check); `make test-all` (the slow tests included); and `make check-trace-ui`,
+which runs `npm ci`, `npm test` and `npm run build` in `trace-ui`, then
+`git diff --exit-code` on `src/decision_flywheel/vendor/trace-ui`, which fails
+when the committed bundle differs from a fresh build. If it fails on the bundle,
+commit the rebuilt files.
+
+`.github/workflows/release.yml` runs the same gate on every pull request and on
+pushes to `main`, split into parallel jobs (`lint`, `test` and `test-slow`,
+`trace-ui`), plus `make check-diagrams`. The job named `check` passes only when
+all of them pass. This repository is public, so Actions minutes cost nothing.
 
 Every deploy of the hosted lab gets a deploy record pull request, and that pull
 request updates `STATUS.md`.
@@ -75,4 +78,4 @@ evidence behind the recording.
 
 ## Kanbus in cloud sessions
 
-`.claude/settings.json` runs `scripts/dev/ensure_kanbus.sh` at session start. When `kbs` is missing it installs the `kanbus` version pinned in the `tools` extra of `pyproject.toml` into a dedicated venv (`~/.cache/cyclotron/kanbus-venv`, override with `KANBUS_VENV`) and symlinks `kbs` into `~/.local/bin` (override with `KANBUS_BIN_DIR`); a venv avoids pip failing on distro-owned packages such as Debian's PyYAML. An existing `kbs` is left alone, with a warning if its version differs from the pin. If that directory is not on `PATH`, the script appends one `export PATH=...` line to `$CLAUDE_ENV_FILE` so the session's later Bash commands find `kbs` (without `CLAUDE_ENV_FILE` it prints a hint to stderr instead). The hook discards stdout but keeps stderr, so failures are visible. Use `kbs` commands for the board; never edit `project/issues` or `project/events` by hand.
+`.claude/settings.json` runs `scripts/dev/ensure_kanbus.sh` at session start. When `kbs` is missing it installs the `kanbus` version pinned in the `tools` extra of `pyproject.toml`, plus the `gherkin-official` package its policy hook needs, into a dedicated venv (`~/.cache/cyclotron/kanbus-venv`, override with `KANBUS_VENV`) and symlinks `kbs` into `~/.local/bin` (override with `KANBUS_BIN_DIR`); a venv avoids pip failing on distro-owned packages such as Debian's PyYAML. An existing `kbs` is left alone, with a warning if its version differs from the pin. If that directory is not on `PATH`, the script appends one `export PATH=...` line to `$CLAUDE_ENV_FILE` so the session's later Bash commands find `kbs` (without `CLAUDE_ENV_FILE` it prints a hint to stderr instead). The hook discards stdout but keeps stderr, so failures are visible. Use `kbs` commands for the board; never edit `project/issues` or `project/events` by hand.

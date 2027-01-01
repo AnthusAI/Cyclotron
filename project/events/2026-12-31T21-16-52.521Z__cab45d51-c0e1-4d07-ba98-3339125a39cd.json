@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "event_id": "cab45d51-c0e1-4d07-ba98-3339125a39cd",
+  "issue_id": "decision-flywheel-a106c7a5-368e-4503-9a16-ea5920a6b4b2",
+  "event_type": "comment_added",
+  "occurred_at": "2026-12-31T21:16:52.521Z",
+  "actor_id": "unknown",
+  "payload": {
+    "comment_id": "04c49e33-94ca-4a6d-a713-f5afea981843",
+    "comment_author": "unknown",
+    "agent": {
+      "platform": "claude-code",
+      "model": "claude-sonnet-5-6",
+      "name": "tracker-cleanup"
+    }
+  }
+}
