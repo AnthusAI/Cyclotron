@@ -29,6 +29,9 @@ pushes to `main`, split into parallel jobs (`lint`, `test` and `test-slow`,
 `trace-ui`), plus `make check-diagrams`. The job named `check` passes only when
 all of them pass. This repository is public, so Actions minutes cost nothing.
 
+Every deploy of the hosted lab gets a deploy record pull request, and that pull
+request updates `STATUS.md`.
+
 ## 2. Temporary worktrees
 
 `scripts/dev/worktree.sh new NAME [BASE]` creates `CW_WORK/NAME` (default

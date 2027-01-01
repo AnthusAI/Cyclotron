@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "event_id": "4afe0899-a423-4f98-bd20-80054f452e67",
+  "issue_id": "decision-flywheel-57f61b2d-d641-4106-a165-a63b125df848",
+  "event_type": "issue_created",
+  "occurred_at": "2027-01-01T04:10:44.732Z",
+  "actor_id": "unknown",
+  "payload": {
+    "title": "Replay report: paired counts against the rubric alone, and held-out calibration",
+    "description": "docs/first-retrain-prediction.md needs two things the offline replay does not report: paired right/wrong counts of live and candidate against the rubricOnly labels (for an exact sign test), and on the held-out set the calibration error and the share of mistakes in the least confident 30% of decisions, for the cyclotron and the raw model. Reporting only.",
+    "issue_type": "task",
+    "status": "open",
+    "priority": 2,
+    "assignee": null,
+    "parent": "decision-flywheel-4335e2a8-ae41-4829-9f7a-24ca374eca69",
+    "labels": [],
+    "agent": {
+      "platform": "claude_code",
+      "model": "claude-sonnet-5-6",
+      "name": "retrain-stop-rules"
+    }
+  }
+}

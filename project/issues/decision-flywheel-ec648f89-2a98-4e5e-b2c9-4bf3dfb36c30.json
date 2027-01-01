@@ -3,20 +3,36 @@
   "title": "Draft the prediction and stop rule for the first real retrain",
   "description": "Write docs/first-retrain-prediction.md, half a page, as a DRAFT for Ryan to edit: the metric (agreement with person votes on the frozen held-out set, fuller items, with interval), the three outputs in the joint run, what result means the loop works, what result means 'no clear change', and what result after three runs means the public claim changes from learning to calibration and routing. Cite the existing evidence both ways (Cyclotron-web content/learn/which-decision-model.md: 80 to 78 percent for Jev, calibration error 0.07 against 0.14). Leave the thresholds as clearly marked proposals; choosing them is Ryan's decision. Draft PR only.\n\nSource: inversion review of 2026-12-31, https://claude.ai/artifact/XTdjFQ743BbK6tB9kRwfnL .",
   "type": "task",
-  "status": "open",
+  "status": "in_progress",
   "priority": 1,
   "assignee": null,
   "creator": null,
   "parent": "decision-flywheel-4335e2a8-ae41-4829-9f7a-24ca374eca69",
   "labels": [],
   "dependencies": [],
-  "comments": [],
+  "comments": [
+    {
+      "id": "99d41dbf-8693-4fe0-80bd-3dbf40b1aa49",
+      "author": "unknown",
+      "text": "Draft written in docs/first-retrain-prediction.md on branch claude/project-thread-xinkj5. Thresholds are proposals awaiting the owner. One change from the description: agent-recorded votes are proposed to count, reported apart, per the owner's standing rule.",
+      "created_at": "2026-12-31T21:21:49.587375Z",
+      "comment_type": "default",
+      "agent": {
+        "platform": "claude_code",
+        "model": "claude-sonnet-5-6",
+        "name": "retrain-stop-rules"
+      }
+    }
+  ],
   "created_at": "2026-12-31T21:10:24.602189Z",
-  "updated_at": "2026-12-31T21:10:24.602633Z",
+  "updated_at": "2026-12-31T21:21:56.105514Z",
   "closed_at": null,
   "right_now_summary": null,
   "right_now_updated_at": null,
-  "custom": {},
+  "custom": {
+    "project_label": "decision-flywheel",
+    "source": "shared"
+  },
   "agent": {
     "platform": "claude-code",
     "model": "claude-fable-5-2",

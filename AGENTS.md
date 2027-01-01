@@ -1,8 +1,10 @@
 # Working in Decision-Flywheel
 
-Decision-Flywheel is a small, model-neutral library for evaluating and improving
-decision context from trusted labels. Keep its public interface provider-agnostic
-and keep provider-specific behavior inside adapters.
+Decision-Flywheel (Cyclotron) evaluates and improves decisions from trusted labels.
+The repository holds four things: a model-neutral library, the hosted lab service
+(`infra/lab/`), the retraining task that service starts, and the UI package
+(`trace-ui/`). Keep the library's public interface provider-agnostic and keep
+provider-specific behavior inside adapters. `STATUS.md` says what is live.
 
 ## Rules that matter here
 
